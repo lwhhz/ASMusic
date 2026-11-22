@@ -93,12 +93,22 @@
 
 ### D. 账号与设置
 
-| ID | 场景与步骤 | 期望 | 证据 | 状态 |
+| ID | 场景与步骤 | 期望 | 结果与证据 | 状态 |
 |---|---|---|---|---|
-| D1 | 三平台账号状态与账号页入口 | 登录态正确显示，可进出账号页 | 截图 | 未测 |
-| D2 | 设置页各分组（账号 / 播放 / 缓存 / 外观 / 歌词） | 每项可打开，数值与实际一致 | 截图 | 未测 |
-| D3 | 退出登录 → 重新登录（至少一个平台） | 状态同步，缓存与歌单不丢 | 截图 | 未测 |
-| D4 | 缓存管理：查看大小 → 清理 | 清理后大小更新，应用不崩 | 截图 | 未测 |
+| D1 | 三平台账号状态与账号页入口 | 登录态正确显示，可进出账号页 | 自动化通过：账号页出现「音乐平台」「已登录」，网易云 / QQ 音乐 / 酷狗 三平台均在列（`d1-accounts.png`） | **通过** |
+| D2 | 设置页各分组（账号 / 播放 / 缓存 / 外观 / 歌词） | 每项可打开，数值与实际一致 | 自动化通过：默认音质 Hi-Res、后台常驻「完全允许」、播放胶囊、缓存与预加载 512 MB、缓存管理 596.3 MB、顶栏与详情页「纯色」、分享海报均在（`d2-settings-top.png`、`d2-settings-bottom.png`） | **通过** |
+| D3 | 退出登录 → 重新登录（至少一个平台） | 状态同步，缓存与歌单不丢 | 未执行：会真实退出账号并需要重新扫码登录，属改变用户会话的操作，需你授权 | **阻塞（待授权）** |
+| D4 | 缓存管理：查看大小 → 清理 | 清理后大小更新，应用不崩 | 大小显示已验证（596.3 MB）；清理动作会清空图片/音频缓存，未执行 | **部分通过（只验证显示）** |
+
+### D 组自动化与执行记录（2026-11-22 22:47–22:52）
+
+| 项 | 值 |
+|---|---|
+| 自动化 | `androidApp/src/androidTest/java/com/kyant/backdrop/catalog/DGroupRegressionTest.kt`（2 个用例：D1/D2，只读检查） |
+| 运行方式 | `./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.kyant.backdrop.catalog.DGroupRegressionTest` |
+| 结果 | **2/2 通过**；截图在 `artifacts/stage4/C-test/d1-accounts.png`、`d2-settings-top.png`、`d2-settings-bottom.png` |
+| 未做的事 | D3（退出登录）与 D4 的清理动作都改变用户会话/缓存，未纳入自动化，等你授权后再做 |
+| 顺带观察 | 本轮开始时应用实际处于**经典悬浮**模式（设置里勾选可见），说明上一轮切换模式那次操作其实生效了；因此 D1/D2 的自动化是在经典模式下通过的 |
 
 ### E. 数据兼容与升级
 
@@ -176,7 +186,7 @@
 - **根因**：页面内容先绘制、播放器底栏后绘制，批量栏用 `align(BottomCenter)` 贴在页面底部，正好落在底栏下方被覆盖。
 - **修复**：批量栏外层包一层 `padding(bottom = LocalDockClearance.current)`，抬到底栏之上；清掉原本重复的 `navigationBarsPadding()`（底栏实测高度已含导航栏）。改动在 [LocalPlaylistPage.kt](<../app/src/commonMain/kotlin/com/kyant/backdrop/catalog/appstore/music/LocalPlaylistPage.kt>)。
 - **验证**：`connectedDebugAndroidTest` 6/6 通过（修复前 5/6）；截图 `artifacts/stage4/C-test/fix-c3-select-all.png` 显示批量栏完整可见、选中态正确。
-- **遗留**：经典悬浮模式未复测（切换模式时设备退到桌面）；修复用的是统一的底栏实测高度，理论上两模式一致，建议后续回归时确认。
+- **跨模式复核（2026-11-22 22:50）**：在经典悬浮模式下重跑 C 组自动化，**6/6 同样通过**，确认修复不只对一体化底栏有效。
 
 ## 3. 执行顺序建议
 
