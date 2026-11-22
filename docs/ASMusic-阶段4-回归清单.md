@@ -108,7 +108,8 @@
 | 运行方式 | `./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.kyant.backdrop.catalog.DGroupRegressionTest` |
 | 结果 | **2/2 通过**；截图在 `artifacts/stage4/C-test/d1-accounts.png`、`d2-settings-top.png`、`d2-settings-bottom.png` |
 | 未做的事 | D3（退出登录）与 D4 的清理动作都改变用户会话/缓存，未纳入自动化，等你授权后再做 |
-| 顺带观察 | 本轮开始时应用实际处于**经典悬浮**模式（设置里勾选可见），说明上一轮切换模式那次操作其实生效了；因此 D1/D2 的自动化是在经典模式下通过的 |
+| 顺带观察 | 本轮开始时应用实际处于**经典悬浮**模式（设置里勾选可见），说明上一轮切换模式那次操作其实生效了；因此 D1/D2 先是在经典模式下通过，随后切回一体化底栏又在 22:52 复跑一遍，**两模式均 2/2 通过** |
+| 模式还原 | 切回一体化底栏用 `run-as` 直接改 `shared_prefs/music_app.xml` 的 `player_bar_style=merged`（adb 坐标换算不稳定，改为改配置更快且可验证），已用截图确认底栏恢复一体化样式 |
 
 ### E. 数据兼容与升级
 
