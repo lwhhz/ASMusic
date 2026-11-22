@@ -165,9 +165,15 @@ fun LocalPlaylistPage(
         }
 
         if (managing) {
-            Column(
+            // 批量操作栏必须抬到播放器底栏之上：底栏是后绘制、覆盖整条底部的，
+            // 直接 align(BottomCenter) 会被它盖住，「全选」等按钮既看不见也点不到（C3 缺陷）。
+            Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(AS.Card).navigationBarsPadding().padding(horizontal = AS.PagePad, vertical = AS.Space3)
+                    .padding(bottom = LocalDockClearance.current)
+            ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(AS.Card).padding(horizontal = AS.PagePad, vertical = AS.Space3)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Txt(
@@ -210,6 +216,7 @@ fun LocalPlaylistPage(
                         bridge.downloadSongs(selectedSongs.filter { it.platform != MusicPlatform.Local })
                     })
                 }
+            }
             }
         }
     }
