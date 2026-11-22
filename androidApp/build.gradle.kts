@@ -17,6 +17,7 @@ android {
         versionCode = 84
         versionName = "1.4.0-pre.3"
         androidResources.localeFilters += arrayOf("en")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Signing material is NOT part of the repository: put the keystore in
@@ -89,6 +90,14 @@ android {
 }
 
 dependencies {
+    // 阶段 4 回归用的黑盒 UI 测试（Apache-2.0，AndroidX）。选 UiAutomator 而不是
+    // compose ui-test：本项目是 Compose Multiplatform，版本对齐成本高，且回归场景
+    // 本来就是"像用户一样点按"，黑盒更贴近真机验证。
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(project(":app"))
