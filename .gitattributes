@@ -1,0 +1,1 @@
+# 仓库不使用 Git LFS：Node 运行时 .so 由 scripts/fetch-node-libs.sh 下载，不入库。
