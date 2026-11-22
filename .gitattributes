@@ -1,1 +1,2 @@
-# 仓库不使用 Git LFS：Node 运行时 .so 由 scripts/fetch-node-libs.sh 下载，不入库。
+# 仓库不使用 Git LFS。Node 运行时 .so 三件套**入库**（2026-11-22 决定）：
+# 保证 clone 后 JS 音乐源开箱可用；scripts/fetch-node-libs.sh 仅用于从发布包恢复这一套。

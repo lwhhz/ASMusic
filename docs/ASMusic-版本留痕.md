@@ -52,7 +52,7 @@ git log -p -- androidApp/src/main/java/com/kyant/backdrop/catalog/MusicBridgeImp
 `.gitattributes` 只有一行注释："仓库不使用 Git LFS：Node 运行时 .so 由 scripts/fetch-node-libs.sh 下载，不入库。"
 而 `.gitignore` 里的注释写的是"三个 .so 必须入库，否则 clone 下来 JS 音乐源整体不可用"。
 
-两处说法相反。本次基线**按 .gitignore 把三个 .so 入库**（完整性优先，仓库因此约 38 MB）。若改为脚本获取：
+两处说法相反。**2026-11-22 决定：三个 .so 保留入库**（完整性优先，仓库因此约 38 MB），`.gitattributes` 的注释已同步改为同一说法。若日后改为脚本获取：
 
 ```bash
 git rm --cached androidApp/src/main/jniLibs/arm64-v8a/libnode.so \
