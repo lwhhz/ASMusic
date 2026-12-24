@@ -31,6 +31,7 @@ import com.asmusic.expressive.ui.port.TodayUi
 import com.asmusic.expressive.ui.port.fakePorts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -478,5 +479,60 @@ class ExpressiveAppRobolectricTest {
         rule.onAllNodesWithText("夜航信号").onLast().performSemanticsAction(SemanticsActions.OnClick)
         waitForText("正在播放")
         rule.onNodeWithContentDescription("收起播放页").assertIsDisplayed()
+    }
+
+    @Test
+    fun miniProgressCapsuleTogglesPlaybackWithoutOpeningPlayer() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onNodeWithContentDescription("播放进度").assertIsDisplayed().performClick()
+        waitForDescription("播放")
+        rule.runOnIdle { assertFalse(seed.session.value.isPlaying) }
+        assertTrue(rule.onAllNodesWithText("正在播放").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun playerShapePickerUpdatesPreferenceAndDismisses() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onAllNodesWithText("夜航信号").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("正在播放")
+
+        rule.onNodeWithContentDescription("选择封面形状").performClick()
+        waitForText("封面形状")
+        rule.onNodeWithText("蓬松菱形").performClick()
+        rule.runOnIdle { assertEquals("puffy_diamond", seed.preferences.value.playerCoverShape) }
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithText("封面形状").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun collapseButtonAnimatesBackToHomeWhilePlaybackContinues() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onAllNodesWithText("夜航信号").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("正在播放")
+
+        rule.onNodeWithContentDescription("收起播放页").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithText("正在播放").fetchSemanticsNodes().isEmpty()
+        }
+        waitForText("每日精选")
+        rule.runOnIdle {
+            assertNotNull(seed.session.value.current)
+            assertTrue(seed.session.value.isPlaying)
+        }
     }
 }

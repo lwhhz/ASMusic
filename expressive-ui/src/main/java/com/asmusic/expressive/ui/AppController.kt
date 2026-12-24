@@ -139,6 +139,10 @@ class AppController(
     fun setQueueExpanded(expanded: Boolean) {
         _state.update { it.copy(queueExpanded = expanded) }
     }
+
+    fun setPlayerCoverShape(shapeId: String) {
+        ports.settings.setPlayerCoverShape(shapeId)
+    }
     // endregion
 
     // region Playback

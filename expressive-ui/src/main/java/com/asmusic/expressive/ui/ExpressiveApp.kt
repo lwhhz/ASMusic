@@ -72,22 +72,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.asmusic.expressive.ui.components.CoverArt
 import com.asmusic.expressive.ui.components.ExpressivePlayButton
 import com.asmusic.expressive.ui.components.MiniLyricTicker
+import com.asmusic.expressive.ui.components.SeekCapsule
 import com.asmusic.expressive.ui.components.ShapedIconButton
 import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.design.ExpressiveShapes
@@ -96,6 +99,7 @@ import com.asmusic.expressive.ui.design.LocalArtwork
 import com.asmusic.expressive.ui.design.LocalReduceMotion
 import com.asmusic.expressive.ui.design.LyricsIndex
 import com.asmusic.expressive.ui.design.PlaybackShapeGlyph
+import com.asmusic.expressive.ui.design.PlayerSheetState
 import com.asmusic.expressive.ui.design.coverDerivedColorScheme
 import com.asmusic.expressive.ui.design.rememberExpressiveScheme
 import com.asmusic.expressive.ui.design.toExpressiveShape
@@ -198,6 +202,21 @@ private fun AppShell(
         }
     }
     val activeRoute = state.backStack.lastOrNull()
+    val sheetScope = rememberCoroutineScope()
+    val sheet = remember(sheetScope) { PlayerSheetState(sheetScope) }
+    var miniBarBounds by remember { mutableStateOf<Rect?>(null) }
+
+    // One progress drives open and close for every entry point (dock swipe, page swipe, arrow, back).
+    LaunchedEffect(state.playerExpanded) {
+        if (state.playerExpanded) {
+            sheet.settle(1f, reduceMotion)
+        } else if (sheet.overlayActive || sheet.progress > 0f) {
+            sheet.settle(0f, reduceMotion)
+        }
+    }
+    LaunchedEffect(state.player.current == null) {
+        if (state.player.current == null) sheet.snap(0f)
+    }
 
     var backProgress by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler(enabled = !state.playerExpanded) { progressFlow ->
@@ -289,45 +308,43 @@ private fun AppShell(
                     }
                 }
             } else {
-                if (!state.playerExpanded) {
-                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                        Column(Modifier.fillMaxSize()) {
-                            AppContent(
+                val sheetUpTravelPx = with(LocalDensity.current) { (maxHeight * 0.5f).toPx() }
+                val baseSemanticsModifier =
+                    if (sheet.overlayActive) Modifier.clearAndSetSemantics {} else Modifier
+                // The app, dock and navigation bar stay composed underneath the player sheet so the
+                // dock can grow continuously into the full-screen player and collapse back into place.
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).then(baseSemanticsModifier)) {
+                    Column(Modifier.fillMaxSize()) {
+                        AppContent(
+                            controller = controller,
+                            state = state,
+                            activeRoute = activeRoute,
+                            reduceMotion = reduceMotion,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                        if (state.player.current != null) {
+                            MiniPlayerBar(
                                 controller = controller,
                                 state = state,
-                                activeRoute = activeRoute,
-                                reduceMotion = reduceMotion,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                sheet = sheet,
+                                sheetTravelPx = sheetUpTravelPx,
+                                onBarBounds = { miniBarBounds = it },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             )
-                            if (state.player.current != null) {
-                                MiniPlayerBar(
-                                    controller = controller,
-                                    state = state,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                )
-                            }
-                            if (activeRoute == null) {
-                                AppNavigationBar(selectedTab = state.tab, onSelect = controller::selectTab)
-                            }
+                        }
+                        if (activeRoute == null) {
+                            AppNavigationBar(selectedTab = state.tab, onSelect = controller::selectTab)
                         }
                     }
                 }
-                AnimatedVisibility(
-                    visible = state.playerExpanded,
-                    enter =
-                        if (reduceMotion) {
-                            fadeIn(tween(0))
-                        } else {
-                            slideInVertically(tween(320)) { it } + fadeIn(tween(200))
-                        },
-                    exit =
-                        if (reduceMotion) {
-                            fadeOut(tween(0))
-                        } else {
-                            slideOutVertically(tween(260)) { it } + fadeOut(tween(160))
-                        },
-                ) {
-                    PlayerScreen(controller = controller, state = state)
+                if (sheet.overlayActive && state.player.current != null) {
+                    PlayerSheetOverlay(
+                        controller = controller,
+                        state = state,
+                        sheet = sheet,
+                        miniBarBounds = miniBarBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
 
@@ -443,6 +460,9 @@ private fun tabIcon(
 private fun MiniPlayerBar(
     controller: AppController,
     state: AppUiState,
+    sheet: PlayerSheetState? = null,
+    sheetTravelPx: Float = 0f,
+    onBarBounds: ((Rect) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val track = state.player.current ?: return
@@ -453,7 +473,7 @@ private fun MiniPlayerBar(
     val openThresholdPx = with(density) { 60.dp.toPx() }
     var upwardDrag by remember { mutableFloatStateOf(0f) }
     val settleLift = remember { Animatable(0f) }
-    val dragUpModifier =
+    val wideDragUpModifier =
         Modifier
             .graphicsLayer {
                 val lift = if (reduceMotion) 0f else upwardDrag + settleLift.value
@@ -499,13 +519,43 @@ private fun MiniPlayerBar(
                     },
                 )
             }
-    val duration = state.progress.durationMs.takeIf { it > 0L } ?: track.durationMs
-    val fraction =
-        if (duration > 0L) {
-            (state.progress.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val sharedSheetDragModifier =
+        if (sheet != null) {
+            Modifier
+                .graphicsLayer {
+                    val p = sheet.progress.coerceIn(0f, 1f)
+                    alpha = (1f - p / 0.16f).coerceIn(0f, 1f)
+                }.pointerInput(sheet, sheetTravelPx, reduceMotion) {
+                    detectVerticalDragGestures(
+                        onDragStart = { sheet.beginDrag() },
+                        onVerticalDrag = { change, dragAmount ->
+                            val travel = sheetTravelPx.coerceAtLeast(1f)
+                            val next = (sheet.progress - dragAmount / travel).coerceIn(0f, 1f)
+                            if (next > sheet.progress || sheet.progress > 0f) {
+                                change.consume()
+                                sheet.dragTo(next)
+                            }
+                        },
+                        onDragEnd = {
+                            if (sheet.progress >= 0.24f) {
+                                controller.openPlayer()
+                            } else {
+                                sheet.settle(0f, reduceMotion)
+                            }
+                        },
+                        onDragCancel = {
+                            if (sheet.progress >= 0.24f) {
+                                controller.openPlayer()
+                            } else {
+                                sheet.settle(0f, reduceMotion)
+                            }
+                        },
+                    )
+                }
         } else {
-            0f
+            wideDragUpModifier
         }
+    val duration = state.progress.durationMs.takeIf { it > 0L } ?: track.durationMs
     val trackCoverShape = ExpressiveShapes.trackCover(track.key).toExpressiveShape()
     val barShape = ExpressiveShapes.playerBarShape
     val artist = track.artist.ifBlank { "未知歌手" }
@@ -535,9 +585,15 @@ private fun MiniPlayerBar(
     val playContent =
         if (darkTheme) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
     val playedColor = lerp(barColor, onBar, 0.28f)
+    val boundsModifier =
+        if (onBarBounds != null) {
+            Modifier.onGloballyPositioned { onBarBounds(it.boundsInRoot()) }
+        } else {
+            Modifier
+        }
     ShapedPanel(
         onClick = controller::openPlayer,
-        modifier = modifier.then(dragUpModifier).fillMaxWidth(),
+        modifier = modifier.then(boundsModifier).then(sharedSheetDragModifier).fillMaxWidth(),
         shape = barShape,
         color = barColor,
         contentColor = onBar,
@@ -659,16 +715,30 @@ private fun MiniPlayerBar(
                         )
                     }
                 }
-                MiniPlayerProgressBar(
-                    fraction = fraction,
-                    barColor = barColor,
-                    playedColor = playedColor,
+                SeekCapsule(
+                    isPlaying = state.player.isPlaying,
+                    positionMs = state.progress.positionMs,
+                    durationMs = duration,
+                    onTogglePlay = controller::togglePlay,
+                    onSeekFraction = controller::seekToFraction,
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .padding(bottom = if (wideBar) 8.dp else 6.dp)
-                            .height(7.dp),
+                            .padding(top = 2.dp, bottom = if (wideBar) 8.dp else 6.dp),
+                    capsuleHeight = 24.dp,
+                    shape = RoundedCornerShape(percent = 50),
+                    baseColor = barColor,
+                    playedColor = playedColor,
+                    contentColor = onBar,
+                    showIcon = false,
+                    scrubScale = 1.08f,
+                    handleHeightFraction = 0.58f,
+                    bubbleWidth = 118.dp,
+                    bubbleHeight = 30.dp,
+                    bubbleGap = 6.dp,
+                    reserveBubbleSpace = false,
+                    semanticsDescription = "播放进度",
                 )
             }
         }
@@ -696,35 +766,6 @@ private fun MiniTrackTitleRow(
             style = MaterialTheme.typography.titleMediumEmphasized,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun MiniPlayerProgressBar(
-    fraction: Float,
-    barColor: Color,
-    playedColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    val clamped = fraction.coerceIn(0f, 1f)
-    Box(
-        modifier =
-            modifier
-                .clip(RoundedCornerShape(percent = 50))
-                .background(barColor)
-                .semantics {
-                    contentDescription = "播放进度"
-                    progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
-                },
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(clamped)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(playedColor),
         )
     }
 }

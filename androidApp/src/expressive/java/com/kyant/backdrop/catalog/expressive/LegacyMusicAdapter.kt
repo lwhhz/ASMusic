@@ -830,6 +830,7 @@ class LegacyMusicAdapter(
                         motionMode = own.motionMode,
                         lyricFont = old.lyricFont,
                         showMiniLyrics = own.showMiniLyrics,
+                        playerCoverShape = own.playerCoverShape,
                         showTranslation = old.showTranslation,
                         wordByWord = old.wordByWord,
                         weekGoalMinutes = old.weekGoalMinutes,
@@ -860,6 +861,10 @@ class LegacyMusicAdapter(
 
             override fun setMotionMode(mode: MotionModeUi) {
                 updateExpressivePrefs { it.copy(motionMode = mode) }
+            }
+
+            override fun setPlayerCoverShape(shapeId: String) {
+                updateExpressivePrefs { it.copy(playerCoverShape = shapeId) }
             }
 
             override fun setLyricFont(sizeSp: Float) = bridge.setLyricFont(sizeSp)
@@ -931,6 +936,7 @@ class LegacyMusicAdapter(
             coverColorMode = coverColor,
             motionMode = motion,
             showMiniLyrics = showMiniLyrics,
+            playerCoverShape = expressivePrefs.getString(KEY_PLAYER_COVER_SHAPE, "auto") ?: "auto",
         )
     }
 
@@ -944,6 +950,7 @@ class LegacyMusicAdapter(
             .putString(KEY_COVER_COLOR, next.coverColorMode.name)
             .putString(KEY_MOTION, next.motionMode.name)
             .putBoolean(KEY_MINI_LYRICS, next.showMiniLyrics)
+            .putString(KEY_PLAYER_COVER_SHAPE, next.playerCoverShape)
             .apply()
     }
 
@@ -956,6 +963,7 @@ class LegacyMusicAdapter(
             motionMode = own.motionMode,
             lyricFont = state.lyricFont,
             showMiniLyrics = own.showMiniLyrics,
+            playerCoverShape = own.playerCoverShape,
             showTranslation = state.showTranslation,
             wordByWord = state.wordByWord,
             weekGoalMinutes = state.weekGoalMinutes,
@@ -1057,6 +1065,7 @@ class LegacyMusicAdapter(
         val coverColorMode: CoverColorModeUi,
         val motionMode: MotionModeUi,
         val showMiniLyrics: Boolean,
+        val playerCoverShape: String,
     )
 
     private data class OldPrefsSnapshot(
@@ -1095,5 +1104,6 @@ class LegacyMusicAdapter(
         const val KEY_COVER_COLOR = "cover_color_mode"
         const val KEY_MOTION = "motion_mode"
         const val KEY_MINI_LYRICS = "mini_player_lyrics"
+        const val KEY_PLAYER_COVER_SHAPE = "player_cover_shape"
     }
 }

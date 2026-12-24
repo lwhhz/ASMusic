@@ -257,16 +257,15 @@ internal class MeteorShockwave(
 @Composable
 internal fun CoverMeteorOverlay(
     state: CoverMeteorState,
-    palette: List<Color>,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors =
-        remember(scheme.primary, scheme.secondary, scheme.tertiary, scheme.inversePrimary, palette) {
+        remember(scheme.primary, scheme.secondary, scheme.tertiary, scheme.surface) {
             meteorColors(
                 primary = scheme.primary,
+                secondary = scheme.secondary,
                 tertiary = scheme.tertiary,
-                palette = palette,
             )
         }
     val running = state.simulationRunning
@@ -407,24 +406,17 @@ private fun Color.toMeteorHsl(): MeteorHsl {
 
 internal fun meteorColors(
     primary: Color,
+    secondary: Color,
     tertiary: Color,
-    palette: List<Color>,
 ): List<Color> {
-    val baseHue = primary.toMeteorHsl().hue
-    val themed =
-        listOf(
-            Color.hsl(baseHue, 0.72f, 0.56f),
-            Color.hsl((baseHue + 325f) % 360f, 0.78f, 0.58f),
-            Color.hsl((baseHue + 182f) % 360f, 0.86f, 0.6f),
-            Color.hsl((baseHue + 105f) % 360f, 0.78f, 0.64f),
-            Color.hsl((baseHue + 290f) % 360f, 0.72f, 0.6f),
-            tertiary.toMeteorHsl().let { Color.hsl(it.hue, it.saturation.coerceAtLeast(0.62f), it.lightness.coerceIn(0.52f, 0.66f)) },
-        )
-    val coverAccents =
-        palette
-            .take(6)
-            .map { it.toMeteorHsl() }
-            .filter { it.saturation >= 0.24f }
-            .map { Color.hsl(it.hue, (it.saturation * 1.4f).coerceIn(0.6f, 0.95f), it.lightness.coerceIn(0.52f, 0.68f)) }
-    return (themed + coverAccents).distinct()
+    // Keep every meteor on a theme hue (primary/secondary/tertiary) and build explicit
+    // dark / mid / bright tones so the shower has depth without drifting into cover colors.
+    val roles = listOf(primary, secondary, tertiary)
+    val tones = listOf(0.50f, 0.32f, 0.70f, 0.82f)
+    return roles
+        .flatMap { role ->
+            val hsl = role.toMeteorHsl()
+            val saturation = hsl.saturation.coerceIn(0.46f, 0.9f)
+            tones.map { lightness -> Color.hsl(hsl.hue, saturation, lightness) }
+        }.distinct()
 }

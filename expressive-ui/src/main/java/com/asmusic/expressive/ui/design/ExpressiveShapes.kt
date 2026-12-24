@@ -1,11 +1,13 @@
 package com.asmusic.expressive.ui.design
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -16,7 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.toPath
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -115,6 +119,32 @@ object ExpressiveShapes {
             MaterialShapes.Cookie9Sided,
         )
 
+    /** Shapes for the player's giant previous/next buttons; rerolled randomly on each track change. */
+    val skipShapePool: List<RoundedPolygon> =
+        listOf(
+            MaterialShapes.Cookie4Sided,
+            MaterialShapes.Cookie6Sided,
+            MaterialShapes.Cookie7Sided,
+            MaterialShapes.Cookie9Sided,
+            MaterialShapes.Cookie12Sided,
+            MaterialShapes.PuffyDiamond,
+            MaterialShapes.Slanted,
+            MaterialShapes.Sunny,
+        )
+
+    /** Pickable silhouettes for the full-player cover (auto uses [trackCover]). */
+    val playerCoverPool: List<RoundedPolygon> =
+        listOf(
+            MaterialShapes.Cookie4Sided,
+            MaterialShapes.Cookie6Sided,
+            MaterialShapes.Cookie7Sided,
+            MaterialShapes.Cookie9Sided,
+            MaterialShapes.Cookie12Sided,
+            MaterialShapes.PuffyDiamond,
+            MaterialShapes.Slanted,
+            MaterialShapes.Sunny,
+        )
+
     /** Decorative halos placed behind hero artwork. */
     val haloPool: List<RoundedPolygon> =
         listOf(
@@ -183,6 +213,18 @@ object ExpressiveShapes {
     fun chip(key: String): RoundedPolygon = pick(chipPool, key, "chip")
 
     fun halo(key: String): RoundedPolygon = pick(haloPool, key, "halo")
+
+    fun skipPair(
+        exclude: Pair<RoundedPolygon, RoundedPolygon>? = null,
+        random: kotlin.random.Random = kotlin.random.Random.Default,
+    ): Pair<RoundedPolygon, RoundedPolygon> {
+        val pool = skipShapePool
+        val firstCandidates = pool.filter { it != exclude?.first }.ifEmpty { pool }
+        val first = firstCandidates[random.nextInt(firstCandidates.size)]
+        val secondCandidates = pool.filter { it != first && it != exclude?.second }.ifEmpty { pool.filter { it != first } }
+        val second = secondCandidates[random.nextInt(secondCandidates.size)]
+        return first to second
+    }
 
     private fun pick(
         pool: List<RoundedPolygon>,
@@ -258,6 +300,39 @@ fun rememberMorphShape(
 ): Shape {
     val morph = remember(from, to) { Morph(from, to) }
     return remember(morph, progress) { MorphShape(morph, progress) }
+}
+
+/**
+ * Shapes a target polygon with the native AndroidX [Morph] + Compose spring animation whenever
+ * [target] changes. Passing a different polygon morphs from the previous target to the new one;
+ * reduce-motion jumps straight to the target.
+ */
+@Composable
+fun rememberMorphingShape(
+    target: RoundedPolygon,
+    reduceMotion: Boolean,
+): Shape {
+    val from = remember { mutableStateOf(target) }
+    val to = remember { mutableStateOf(target) }
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(target, reduceMotion) {
+        if (target == to.value) return@LaunchedEffect
+        if (reduceMotion) {
+            from.value = target
+            to.value = target
+            progress.snapTo(1f)
+        } else {
+            from.value = to.value
+            to.value = target
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.64f, stiffness = 240f),
+            )
+        }
+    }
+    val morph = remember(from.value, to.value) { Morph(from.value, to.value) }
+    return remember(morph, progress.value) { MorphShape(morph, progress.value) }
 }
 
 /**

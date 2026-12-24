@@ -2,11 +2,14 @@ package com.asmusic.expressive.ui.screens
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.min
 
 class CoverMeteorStateTest {
     @Test
@@ -83,18 +86,51 @@ class CoverMeteorStateTest {
         }
 
     @Test
-    fun meteorColorsStayVividAndDistinct() {
+    fun meteorColorsFollowThemeHuesWithBrightAndDarkTones() {
         val colors =
             meteorColors(
                 primary = Color(0xFF3B5A9A),
+                secondary = Color(0xFF5B6B7A),
                 tertiary = Color(0xFF6B5B7B),
-                palette = listOf(Color.Black, Color.White, Color(0xFF00AA44)),
             )
 
-        assertTrue("expected a varied meteor palette, got $colors", colors.size >= 6)
+        assertTrue("expected theme primary/secondary/tertiary tones, got $colors", colors.size >= 9)
         assertEquals(colors.size, colors.toSet().size)
         assertTrue(colors.all { it.alpha == 1f })
-        val vividCount = colors.count { maxOf(it.red, it.green, it.blue) - minOf(it.red, it.green, it.blue) > 0.25f }
-        assertTrue("expected most meteor colors to be saturated, got $colors", vividCount >= colors.size - 1)
+        val vividCount = colors.count { maxOf(it.red, it.green, it.blue) - minOf(it.red, it.green, it.blue) > 0.12f }
+        assertTrue("expected most meteor colors to carry theme saturation, got $colors", vividCount >= colors.size - 1)
+        val luminances = colors.map { it.luminance() }
+        assertTrue(
+            "expected clear bright/dark range, got ${luminances.min()}..${luminances.max()}",
+            luminances.max() - luminances.min() > 0.35f,
+        )
+        val primaryHue = Color(0xFF3B5A9A).testHue()
+        val themeHues = listOf(primaryHue, Color(0xFF5B6B7A).testHue(), Color(0xFF6B5B7B).testHue())
+        assertTrue(
+            "meteor hues should stay on theme roles",
+            colors.all { color -> themeHues.any { themeHue -> hueDistance(color.testHue(), themeHue) < 8f } },
+        )
+    }
+
+    private fun Color.testHue(): Float {
+        val max = maxOf(red, green, blue)
+        val min = minOf(red, green, blue)
+        val delta = max - min
+        if (delta == 0f) return 0f
+        val hue =
+            when (max) {
+                red -> 60f * (((green - blue) / delta) % 6f)
+                green -> 60f * (((blue - red) / delta) + 2f)
+                else -> 60f * (((red - green) / delta) + 4f)
+            }
+        return if (hue < 0f) hue + 360f else hue
+    }
+
+    private fun hueDistance(
+        a: Float,
+        b: Float,
+    ): Float {
+        val diff = abs(a - b) % 360f
+        return min(diff, 360f - diff)
     }
 }

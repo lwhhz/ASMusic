@@ -245,6 +245,8 @@ data class UiPreferences(
     val waitForCache: Boolean = true,
     val audioCacheLimitMb: Int = 512,
     val searchHistory: List<String> = emptyList(),
+    /** Selected player artwork shape id; "auto" follows the per-track shape. */
+    val playerCoverShape: String = "auto",
 )
 
 @Immutable
@@ -494,6 +496,8 @@ interface SettingsPort {
     fun setCoverColorMode(mode: CoverColorModeUi)
 
     fun setMotionMode(mode: MotionModeUi)
+
+    fun setPlayerCoverShape(shapeId: String)
 
     fun setLyricFont(sizeSp: Float)
 

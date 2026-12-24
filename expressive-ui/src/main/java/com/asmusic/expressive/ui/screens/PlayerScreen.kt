@@ -65,6 +65,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -119,8 +120,12 @@ import com.asmusic.expressive.ui.design.ExpressiveShapes
 import com.asmusic.expressive.ui.design.LocalReduceMotion
 import com.asmusic.expressive.ui.design.LyricsIndex
 import com.asmusic.expressive.ui.design.MotionPolicy
+import com.asmusic.expressive.ui.design.MusicPulseState
+import com.asmusic.expressive.ui.design.PlayerCoverShapeOption
+import com.asmusic.expressive.ui.design.PlayerSheetState
 import com.asmusic.expressive.ui.design.coverDerivedColorScheme
-import com.asmusic.expressive.ui.design.toExpressiveShape
+import com.asmusic.expressive.ui.design.rememberMorphingShape
+import com.asmusic.expressive.ui.design.rememberMusicPulse
 import com.asmusic.expressive.ui.port.ArtworkPort
 import com.asmusic.expressive.ui.port.CoverColorModeUi
 import com.asmusic.expressive.ui.port.LyricLineUi
@@ -138,6 +143,9 @@ fun PlayerScreen(
     controller: AppController,
     state: AppUiState,
     dockSidePanel: Boolean = false,
+    sheet: PlayerSheetState? = null,
+    sheetTravelPx: Float = 0f,
+    onSurfaceColorChange: ((Color) -> Unit)? = null,
 ) {
     val track = state.player.current
     if (track == null) {
@@ -160,10 +168,10 @@ fun PlayerScreen(
             shapes = MaterialTheme.shapes,
             typography = MaterialTheme.typography,
         ) {
-            PlayerScreenContent(controller, state, dockSidePanel)
+            PlayerScreenContent(controller, state, dockSidePanel, sheet, sheetTravelPx, onSurfaceColorChange)
         }
     } else {
-        PlayerScreenContent(controller, state, dockSidePanel)
+        PlayerScreenContent(controller, state, dockSidePanel, sheet, sheetTravelPx, onSurfaceColorChange)
     }
 }
 
@@ -172,6 +180,9 @@ private fun PlayerScreenContent(
     controller: AppController,
     state: AppUiState,
     dockSidePanel: Boolean,
+    sheet: PlayerSheetState?,
+    sheetTravelPx: Float,
+    onSurfaceColorChange: ((Color) -> Unit)?,
 ) {
     val player = state.player
     val track = player.current
@@ -180,9 +191,13 @@ private fun PlayerScreenContent(
         return
     }
     val prefs = state.preferences
+    val coverShapeOption = PlayerCoverShapeOption.fromId(prefs.playerCoverShape)
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    SideEffect { onSurfaceColorChange?.invoke(surfaceColor) }
     val lyricsLoad = rememberLoad("player-lyrics", track.key) { controller.ports.lyrics.lyrics(track) }
     var lyricsFull by remember(track.key) { mutableStateOf(false) }
     var amllFull by remember(track.key) { mutableStateOf(false) }
+    var shapePickerOpen by remember(track.key) { mutableStateOf(false) }
     val reduceMotion = LocalReduceMotion.current
     // Swipe down from the top bar to collapse the player, matching the bottom-dock swipe-up open.
     val dismissScope = rememberCoroutineScope()
@@ -236,6 +251,7 @@ private fun PlayerScreenContent(
             state.queueExpanded -> controller.setQueueExpanded(false)
             amllFull -> amllFull = false
             lyricsFull -> lyricsFull = false
+            shapePickerOpen -> shapePickerOpen = false
             else -> controller.closePlayer()
         }
     }
@@ -330,6 +346,58 @@ private fun PlayerScreenContent(
     val duration = state.progress.durationMs.takeIf { it > 0L } ?: track.durationMs
     val position = state.progress.positionMs.coerceIn(0L, duration.coerceAtLeast(0L))
     val highlight = palette.getOrNull(0) ?: MaterialTheme.colorScheme.primaryContainer
+    // One shared breath + rhythm clock keeps the cover, ripples and giant skip shapes in sync.
+    val artworkBreathScale =
+        if (MotionPolicy.useBreathingArtwork(player.isPlaying, reduceMotion)) {
+            val transition = rememberInfiniteTransition(label = "artwork-breath")
+            val value by
+                transition.animateFloat(
+                    initialValue = 1f,
+                    targetValue = 1.018f,
+                    animationSpec =
+                        infiniteRepeatable(
+                            animation = tween(durationMillis = 3_400, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                    label = "artwork-scale",
+                )
+            value
+        } else {
+            1f
+        }
+    val musicPulse = rememberMusicPulse(player.isPlaying, reduceMotion, track.key)
+    val sharedSheetDragModifier =
+        if (sheet != null) {
+            Modifier.pointerInput(sheet, sheetTravelPx, reduceMotion) {
+                detectVerticalDragGestures(
+                    onDragStart = { sheet.beginDrag() },
+                    onVerticalDrag = { change, dragAmount ->
+                        val travel = sheetTravelPx.coerceAtLeast(1f)
+                        val next = (sheet.progress - dragAmount / travel).coerceIn(0f, 1f)
+                        if (next != sheet.progress) {
+                            change.consume()
+                            sheet.dragTo(next)
+                        }
+                    },
+                    onDragEnd = {
+                        if (sheet.progress < 0.82f) {
+                            controller.closePlayer()
+                        } else {
+                            sheet.settle(1f, reduceMotion)
+                        }
+                    },
+                    onDragCancel = {
+                        if (sheet.progress < 0.82f) {
+                            controller.closePlayer()
+                        } else {
+                            sheet.settle(1f, reduceMotion)
+                        }
+                    },
+                )
+            }
+        } else {
+            Modifier
+        }
     var commentsOpen by remember(track.key) { mutableStateOf(false) }
     val meteor = remember { CoverMeteorState() }
     LaunchedEffect(track.key) { meteor.reset() }
@@ -346,10 +414,16 @@ private fun PlayerScreenContent(
     Box(
         Modifier
             .fillMaxSize()
+            .then(sharedSheetDragModifier)
             .graphicsLayer {
-                val pull = dismissDrag + dismissOffset.value
-                translationY = pull
-                alpha = 1f - (pull / (dismissThresholdPx * 6f)).coerceIn(0f, 0.16f)
+                if (sheet == null) {
+                    val pull = dismissDrag + dismissOffset.value
+                    translationY = pull
+                    alpha = 1f - (pull / (dismissThresholdPx * 6f)).coerceIn(0f, 0.16f)
+                } else {
+                    translationY = 0f
+                    alpha = 1f
+                }
             }.background(MaterialTheme.colorScheme.surface),
     ) {
         // Cover tint is scoped to the player only; other surfaces stay on the theme scheme.
@@ -362,7 +436,7 @@ private fun PlayerScreenContent(
                     ),
                 ),
         )
-        CoverMeteorOverlay(state = meteor, palette = palette, modifier = Modifier.fillMaxSize())
+        CoverMeteorOverlay(state = meteor, modifier = Modifier.fillMaxSize())
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             val wide = maxWidth >= 720.dp
             if (wide) {
@@ -374,7 +448,9 @@ private fun PlayerScreenContent(
                         val artSize = minOf(maxWidth * 0.82f, maxHeight * 0.62f)
                         PlayerArtwork(
                             track = track,
-                            isPlaying = player.isPlaying,
+                            coverOption = coverShapeOption,
+                            breathScale = artworkBreathScale,
+                            pulse = musicPulse,
                             size = artSize,
                             meteor = meteor,
                             onCompleteLike = completeCoverLike,
@@ -391,14 +467,18 @@ private fun PlayerScreenContent(
                     ) {
                         PlayerTopBar(
                             isLiked = player.isLiked,
+                            shapeOption = coverShapeOption,
+                            onOpenShapePicker = { shapePickerOpen = true },
                             onToggleLike = controller::toggleLike,
                             onCollapse = controller::closePlayer,
-                            dragHandleModifier = dismissDragModifier,
+                            dragHandleModifier = if (sheet == null) dismissDragModifier else Modifier,
                             modifier = Modifier.padding(horizontal = 12.dp),
                         )
                         Spacer(Modifier.height(14.dp))
                         PlayerStage(
                             track = track,
+                            breathScale = artworkBreathScale,
+                            pulse = musicPulse,
                             onPrevious = controller::previous,
                             onNext = controller::next,
                             modifier = Modifier.fillMaxWidth(),
@@ -412,7 +492,7 @@ private fun PlayerScreenContent(
                             onSeekFraction = controller::seekToFraction,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(16.dp))
                         PlayerBottomDock(
                             controller = controller,
                             state = state,
@@ -431,9 +511,11 @@ private fun PlayerScreenContent(
                 ) {
                     PlayerTopBar(
                         isLiked = player.isLiked,
+                        shapeOption = coverShapeOption,
+                        onOpenShapePicker = { shapePickerOpen = true },
                         onToggleLike = controller::toggleLike,
                         onCollapse = controller::closePlayer,
-                        dragHandleModifier = dismissDragModifier,
+                        dragHandleModifier = if (sheet == null) dismissDragModifier else Modifier,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                     BoxWithConstraints(
@@ -443,7 +525,9 @@ private fun PlayerScreenContent(
                         val artSize = minOf(maxWidth - 8.dp, maxHeight * 0.94f, 340.dp)
                         PlayerArtwork(
                             track = track,
-                            isPlaying = player.isPlaying,
+                            coverOption = coverShapeOption,
+                            breathScale = artworkBreathScale,
+                            pulse = musicPulse,
                             size = artSize,
                             meteor = meteor,
                             onCompleteLike = completeCoverLike,
@@ -451,6 +535,8 @@ private fun PlayerScreenContent(
                     }
                     PlayerStage(
                         track = track,
+                        breathScale = artworkBreathScale,
+                        pulse = musicPulse,
                         onPrevious = controller::previous,
                         onNext = controller::next,
                         modifier = Modifier.fillMaxWidth(),
@@ -464,7 +550,7 @@ private fun PlayerScreenContent(
                         onSeekFraction = controller::seekToFraction,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(16.dp))
                     PlayerBottomDock(
                         controller = controller,
                         state = state,
@@ -493,6 +579,17 @@ private fun PlayerScreenContent(
                 onMessage = controller::showMessage,
             )
         }
+        if (shapePickerOpen) {
+            PlayerCoverShapeSheet(
+                currentId = coverShapeOption.id,
+                autoPolygon = ExpressiveShapes.trackCover(track.key),
+                onSelect = { option ->
+                    controller.setPlayerCoverShape(option.id)
+                    shapePickerOpen = false
+                },
+                onDismiss = { shapePickerOpen = false },
+            )
+        }
     }
 }
 
@@ -500,7 +597,9 @@ private fun PlayerScreenContent(
 @Composable
 private fun PlayerArtwork(
     track: TrackUi,
-    isPlaying: Boolean,
+    coverOption: PlayerCoverShapeOption,
+    breathScale: Float,
+    pulse: MusicPulseState?,
     size: Dp,
     meteor: CoverMeteorState,
     onCompleteLike: () -> Unit,
@@ -509,25 +608,7 @@ private fun PlayerArtwork(
     val scope = rememberCoroutineScope()
     val latestCompleteLike by rememberUpdatedState(onCompleteLike)
     var holding by remember(track.key) { mutableStateOf(false) }
-    val breathScale =
-        if (MotionPolicy.useBreathingArtwork(isPlaying, reduceMotion)) {
-            val transition = rememberInfiniteTransition(label = "artwork-breath")
-            val value by
-                transition.animateFloat(
-                    initialValue = 1f,
-                    targetValue = 1.018f,
-                    animationSpec =
-                        infiniteRepeatable(
-                            animation = tween(durationMillis = 3_400, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse,
-                        ),
-                    label = "artwork-scale",
-                )
-            value
-        } else {
-            1f
-        }
-    val coverShape = ExpressiveShapes.trackCover(track.key).toExpressiveShape()
+    val coverShape = rememberMorphingShape(coverOption.resolve(track.key), reduceMotion)
     val holdModifier =
         Modifier
             .onGloballyPositioned { coordinates ->
@@ -625,13 +706,16 @@ private fun PlayerArtwork(
         }
     }
     Box(modifier = Modifier.size(size).then(holdModifier), contentAlignment = Alignment.Center) {
+        CoverRipple(shape = coverShape, pulse = pulse, modifier = Modifier.fillMaxSize())
         CoverArt(
             url = track.coverUrl,
             contentDescription = "${track.title} 封面",
             modifier =
                 Modifier.fillMaxSize().graphicsLayer {
+                    val beat = pulse?.beatPulse ?: 0f
                     val scale =
                         breathScale *
+                            (1f + 0.02f * beat) *
                             (1f + 0.12f * meteor.charge.value + 0.06f * meteor.punch.value)
                     scaleX = scale
                     scaleY = scale
