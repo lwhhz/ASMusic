@@ -2,6 +2,7 @@ package com.asmusic.expressive.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -24,6 +25,7 @@ import com.asmusic.expressive.ui.port.CoverColorModeUi
 import com.asmusic.expressive.ui.port.FakeMusicState
 import com.asmusic.expressive.ui.port.MotionModeUi
 import com.asmusic.expressive.ui.port.MusicPorts
+import com.asmusic.expressive.ui.port.PlayModeUi
 import com.asmusic.expressive.ui.port.ThemeModeUi
 import com.asmusic.expressive.ui.port.TodayUi
 import com.asmusic.expressive.ui.port.fakePorts
@@ -403,6 +405,58 @@ class ExpressiveAppRobolectricTest {
         rule.onNode(hasSetTextAction()).performTextInput("测试评论")
         rule.onNodeWithContentDescription("发送评论").performClick()
         waitForText("测试评论")
+    }
+
+    @Test
+    fun playerRedesignExposesHeartSkipsPlayModeAndCapsuleSeek() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onAllNodesWithText("夜航信号").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("正在播放")
+
+        val firstKey =
+            seed.session.value.current
+                ?.key
+        rule.onAllNodesWithContentDescription("下一首").onLast().performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.session.value.current
+                ?.key != firstKey
+        }
+        rule.onAllNodesWithContentDescription("上一首").onLast().performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.session.value.current
+                ?.key == firstKey
+        }
+
+        rule.onNodeWithContentDescription("喜欢").performClick()
+        waitForDescription("取消喜欢")
+        rule.runOnIdle { assertTrue(seed.session.value.isLiked) }
+        rule.onNodeWithContentDescription("取消喜欢").performClick()
+        waitForDescription("喜欢")
+        rule.runOnIdle { assertFalse(seed.session.value.isLiked) }
+
+        rule.onNodeWithContentDescription("播放模式：列表循环").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.session.value.playMode == PlayModeUi.RepeatOne
+        }
+        waitForDescription("播放模式：单曲循环")
+
+        val capsule = rule.onNodeWithContentDescription("暂停").fetchSemanticsNode()
+        val rangeInfo = capsule.config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(0f..1f, rangeInfo.range)
+        val forward = capsule.config[SemanticsActions.CustomActions].first { it.label == "快进百分之十" }
+        rule.runOnIdle { assertTrue(forward.action()) }
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.progress.value.positionMs > 0L
+        }
+        rule.runOnIdle { assertTrue(seed.progress.value.positionMs > 0L) }
     }
 
     @Test

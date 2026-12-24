@@ -2,9 +2,7 @@
 
 package com.asmusic.expressive.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,16 +30,11 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +58,6 @@ import com.asmusic.expressive.ui.design.toExpressiveShape
 import com.asmusic.expressive.ui.port.ArtistUi
 import com.asmusic.expressive.ui.port.DetailUi
 import com.asmusic.expressive.ui.port.PlaylistUi
-import com.asmusic.expressive.ui.port.TrackUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -285,25 +276,13 @@ private fun DetailHero(
             } else {
                 ExpressiveShapes.playlistCover(detail.title).toExpressiveShape()
             }
-        val haloShape = ExpressiveShapes.halo(detail.title).toExpressiveShape()
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(coverSize * 0.94f)
-                        .offset(x = coverSize * 0.035f, y = coverSize * 0.035f)
-                        .graphicsLayer { rotationZ = 18f }
-                        .clip(haloShape)
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
-            )
-            CoverArt(
-                url = detail.coverUrl,
-                contentDescription = "${detail.title} 封面",
-                modifier = Modifier.size(coverSize),
-                shape = artShape,
-                edgeDp = 512,
-            )
-        }
+        CoverArt(
+            url = detail.coverUrl,
+            contentDescription = "${detail.title} 封面",
+            modifier = Modifier.size(coverSize),
+            shape = artShape,
+            edgeDp = 512,
+        )
         Spacer(Modifier.height(AppSpacing.md))
         Text(
             text = detail.title,

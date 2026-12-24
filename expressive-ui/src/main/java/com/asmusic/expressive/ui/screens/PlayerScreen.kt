@@ -3,7 +3,6 @@ package com.asmusic.expressive.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,27 +39,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,16 +73,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -125,7 +114,6 @@ import com.asmusic.expressive.ui.components.ExpressivePlayButton
 import com.asmusic.expressive.ui.components.LoadingBlock
 import com.asmusic.expressive.ui.components.ShapedIconButton
 import com.asmusic.expressive.ui.components.TrackRow
-import com.asmusic.expressive.ui.components.playModeIcon
 import com.asmusic.expressive.ui.design.AppSpacing
 import com.asmusic.expressive.ui.design.ExpressiveShapes
 import com.asmusic.expressive.ui.design.LocalReduceMotion
@@ -141,10 +129,9 @@ import com.asmusic.expressive.ui.port.TrackUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.sin
 
 @Composable
 fun PlayerScreen(
@@ -342,9 +329,19 @@ private fun PlayerScreenContent(
     val palette = rememberPalette(track.coverUrl, controller.ports.artwork)
     val duration = state.progress.durationMs.takeIf { it > 0L } ?: track.durationMs
     val position = state.progress.positionMs.coerceIn(0L, duration.coerceAtLeast(0L))
-    val fraction = if (duration > 0L) position.toFloat() / duration else 0f
     val highlight = palette.getOrNull(0) ?: MaterialTheme.colorScheme.primaryContainer
     var commentsOpen by remember(track.key) { mutableStateOf(false) }
+    val meteor = remember { CoverMeteorState() }
+    LaunchedEffect(track.key) { meteor.reset() }
+    val completeCoverLike = {
+        if (state.player.isLiked) {
+            controller.showMessage("《${track.title}》已在喜欢的音乐中")
+        } else {
+            controller.toggleLike()
+        }
+    }
+    val openComments = { commentsOpen = true }
+    val openLyrics = { lyricsFull = true }
 
     Box(
         Modifier
@@ -365,6 +362,7 @@ private fun PlayerScreenContent(
                     ),
                 ),
         )
+        CoverMeteorOverlay(state = meteor, palette = palette, modifier = Modifier.fillMaxSize())
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             val wide = maxWidth >= 720.dp
             if (wide) {
@@ -374,7 +372,13 @@ private fun PlayerScreenContent(
                 ) {
                     BoxWithConstraints(Modifier.weight(1.05f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                         val artSize = minOf(maxWidth * 0.82f, maxHeight * 0.62f)
-                        PlayerArtwork(track = track, isPlaying = player.isPlaying, size = artSize)
+                        PlayerArtwork(
+                            track = track,
+                            isPlaying = player.isPlaying,
+                            size = artSize,
+                            meteor = meteor,
+                            onCompleteLike = completeCoverLike,
+                        )
                     }
                     Column(
                         modifier =
@@ -382,52 +386,95 @@ private fun PlayerScreenContent(
                                 .weight(1.15f)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 16.dp),
+                                .padding(vertical = 16.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
                         PlayerTopBar(
-                            controller = controller,
+                            isLiked = player.isLiked,
+                            onToggleLike = controller::toggleLike,
                             onCollapse = controller::closePlayer,
                             dragHandleModifier = dismissDragModifier,
+                            modifier = Modifier.padding(horizontal = 12.dp),
                         )
-                        Spacer(Modifier.height(18.dp))
-                        PlayerInfoAndControls(
+                        Spacer(Modifier.height(14.dp))
+                        PlayerStage(
+                            track = track,
+                            onPrevious = controller::previous,
+                            onNext = controller::next,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        PlaybackCapsule(
+                            isPlaying = player.isPlaying,
+                            positionMs = position,
+                            durationMs = duration,
+                            onTogglePlay = controller::togglePlay,
+                            onSeekFraction = controller::seekToFraction,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        PlayerBottomDock(
                             controller = controller,
                             state = state,
+                            track = track,
                             lyricsLoad = lyricsLoad,
-                            position = position,
-                            duration = duration,
-                            fraction = fraction,
-                            onOpenLyrics = { lyricsFull = true },
-                            onOpenComments = { commentsOpen = true },
+                            onOpenComments = openComments,
+                            onOpenLyrics = openLyrics,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                         )
                     }
                 }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PlayerTopBar(
-                        controller = controller,
+                        isLiked = player.isLiked,
+                        onToggleLike = controller::toggleLike,
                         onCollapse = controller::closePlayer,
                         dragHandleModifier = dismissDragModifier,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        val artSize = minOf(maxWidth - 16.dp, maxHeight * 0.88f, 380.dp)
-                        PlayerArtwork(track = track, isPlaying = player.isPlaying, size = artSize)
+                    BoxWithConstraints(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val artSize = minOf(maxWidth - 8.dp, maxHeight * 0.94f, 340.dp)
+                        PlayerArtwork(
+                            track = track,
+                            isPlaying = player.isPlaying,
+                            size = artSize,
+                            meteor = meteor,
+                            onCompleteLike = completeCoverLike,
+                        )
                     }
-                    PlayerInfoAndControls(
-                        controller = controller,
-                        state = state,
-                        lyricsLoad = lyricsLoad,
-                        position = position,
-                        duration = duration,
-                        fraction = fraction,
-                        onOpenLyrics = { lyricsFull = true },
-                        onOpenComments = { commentsOpen = true },
+                    PlayerStage(
+                        track = track,
+                        onPrevious = controller::previous,
+                        onNext = controller::next,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
+                    PlaybackCapsule(
+                        isPlaying = player.isPlaying,
+                        positionMs = position,
+                        durationMs = duration,
+                        onTogglePlay = controller::togglePlay,
+                        onSeekFraction = controller::seekToFraction,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    PlayerBottomDock(
+                        controller = controller,
+                        state = state,
+                        track = track,
+                        lyricsLoad = lyricsLoad,
+                        onOpenComments = openComments,
+                        onOpenLyrics = openLyrics,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    )
+                    Spacer(Modifier.height(4.dp))
                 }
             }
         }
@@ -449,41 +496,19 @@ private fun PlayerScreenContent(
     }
 }
 
-@Composable
-private fun PlayerTopBar(
-    controller: AppController,
-    onCollapse: () -> Unit,
-    dragHandleModifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().then(dragHandleModifier),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onCollapse) {
-            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起播放页", modifier = Modifier.size(30.dp))
-        }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("正在播放", style = MaterialTheme.typography.labelLarge)
-            Text(
-                "ASMusic Expressive",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = { controller.setQueueExpanded(true) }) {
-            Icon(Icons.Rounded.QueueMusic, contentDescription = "打开播放队列")
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PlayerArtwork(
     track: TrackUi,
     isPlaying: Boolean,
     size: Dp,
+    meteor: CoverMeteorState,
+    onCompleteLike: () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val scope = rememberCoroutineScope()
+    val latestCompleteLike by rememberUpdatedState(onCompleteLike)
+    var holding by remember(track.key) { mutableStateOf(false) }
     val breathScale =
         if (MotionPolicy.useBreathingArtwork(isPlaying, reduceMotion)) {
             val transition = rememberInfiniteTransition(label = "artwork-breath")
@@ -502,301 +527,122 @@ private fun PlayerArtwork(
         } else {
             1f
         }
-    val haloRotation =
-        if (isPlaying && !reduceMotion) {
-            val transition = rememberInfiniteTransition(label = "artwork-halo")
-            val value by
-                transition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec =
-                        infiniteRepeatable(
-                            animation = tween(durationMillis = 16_000, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                    label = "halo-rotation",
-                )
-            value
-        } else {
-            16f
-        }
     val coverShape = ExpressiveShapes.trackCover(track.key).toExpressiveShape()
-    val haloShape = ExpressiveShapes.halo(track.key).toExpressiveShape()
-    Box(contentAlignment = Alignment.Center) {
-        Box(
-            modifier =
-                Modifier
-                    .size(size * 1.08f)
-                    .graphicsLayer {
-                        // Keep the halo concentric with the cover: rotating around its own
-                        // center keeps the ring stable instead of wobbling off to one side.
-                        rotationZ = haloRotation
-                        scaleX = breathScale
-                        scaleY = breathScale
-                    }.clip(haloShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
-        )
+    val holdModifier =
+        Modifier
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInRoot()
+                meteor.updateCoverBounds(
+                    centerInRoot = bounds.center,
+                    radiusPx = minOf(bounds.width, bounds.height) / 2f,
+                )
+            }.pointerInput(track.key, reduceMotion) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var releasedEarly = false
+                    var abandoned = false
+                    val timedOut =
+                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    abandoned = true
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    releasedEarly = true
+                                    break
+                                }
+                                if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                    abandoned = true
+                                    break
+                                }
+                            }
+                            true
+                        } == null
+                    if (timedOut && !releasedEarly && !abandoned) {
+                        holding = true
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                        } finally {
+                            holding = false
+                        }
+                    }
+                }
+            }
+    LaunchedEffect(holding, track.key, reduceMotion) {
+        if (!holding) return@LaunchedEffect
+        if (reduceMotion) {
+            latestCompleteLike()
+            return@LaunchedEffect
+        }
+        meteor.beginCharge()
+        var completed = false
+        try {
+            var elapsed = 0f
+            var last = withFrameNanos { it }
+            while (isActive) {
+                val now = withFrameNanos { it }
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                last = now
+                elapsed += dt
+                val progress = (elapsed / COVER_LIKE_CHARGE_SECONDS).coerceIn(0f, 1f)
+                meteor.setCharge(progress)
+                if (progress >= 1f) {
+                    completed = true
+                    meteor.triggerBurst()
+                    latestCompleteLike()
+                    scope.launch {
+                        meteor.charge.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+                        )
+                    }
+                    scope.launch {
+                        meteor.punch.snapTo(0f)
+                        meteor.punch.animateTo(1f, tween(durationMillis = 70))
+                        meteor.punch.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 340f))
+                    }
+                    break
+                }
+            }
+        } finally {
+            if (!completed && meteor.active) {
+                meteor.stopEmission()
+                scope.launch {
+                    meteor.charge.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.56f, stiffness = 440f),
+                    )
+                }
+            }
+        }
+    }
+    Box(modifier = Modifier.size(size).then(holdModifier), contentAlignment = Alignment.Center) {
         CoverArt(
             url = track.coverUrl,
             contentDescription = "${track.title} 封面",
-            modifier = Modifier.size(size).scale(breathScale),
+            modifier =
+                Modifier.fillMaxSize().graphicsLayer {
+                    val scale =
+                        breathScale *
+                            (1f + 0.12f * meteor.charge.value + 0.06f * meteor.punch.value)
+                    scaleX = scale
+                    scaleY = scale
+                },
             shape = coverShape,
             edgeDp = 1024,
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun PlayerInfoAndControls(
-    controller: AppController,
-    state: AppUiState,
-    lyricsLoad: LoadState<LyricsUi>,
-    position: Long,
-    duration: Long,
-    fraction: Float,
-    onOpenLyrics: () -> Unit,
-    onOpenComments: () -> Unit,
-) {
-    val player = state.player
-    val track = player.current ?: return
-    val lyricsMessage = (lyricsLoad as? LoadState.Success)?.value?.message
-    val hasLyrics = ((lyricsLoad as? LoadState.Success)?.value?.lines?.isNotEmpty() == true)
-    val reduceMotion = LocalReduceMotion.current
-    val breathActive = player.isPlaying && !reduceMotion
-    val breath =
-        if (breathActive) {
-            val transition = rememberInfiniteTransition(label = "controls-breath")
-            transition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec =
-                    infiniteRepeatable(
-                        animation = tween(durationMillis = 1_800, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                label = "controls-breath-value",
-            )
-        } else {
-            null
-        }
-
-    fun breathLayer(
-        phase: Float,
-        amplitude: Float,
-    ): Modifier =
-        Modifier.graphicsLayer {
-            val state = breath ?: return@graphicsLayer
-            val wave = sin((state.value - 0.5f) * PI.toFloat() + phase)
-            val scale = 1f + wave * amplitude
-            scaleX = scale
-            scaleY = scale
-        }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.headlineSmallEmphasized.copy(letterSpacing = (-0.3).sp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            ShapedIconButton(
-                icon = if (player.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = if (player.isLiked) "取消喜欢" else "喜欢",
-                onClick = controller::toggleLike,
-                modifier = Modifier.size(48.dp).then(breathLayer(phase = 1.7f, amplitude = 0.024f)),
-                // Squarish Cookie4Sided marks the liked state; the heart icon itself carries
-                // the like meaning instead of morphing the button into a heart silhouette.
-                shape = MaterialShapes.Cookie4Sided.toShape(),
-                containerColor =
-                    if (player.isLiked) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                contentColor =
-                    if (player.isLiked) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        ExpressiveSeekBar(
-            fraction = fraction,
-            isPlaying = player.isPlaying,
-            enabled = duration > 0L,
-            onSeek = controller::seekToFraction,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                formatTime(position),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                formatTime(duration),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ShapedIconButton(
-                icon = playModeIcon(player.playMode),
-                contentDescription = "播放模式：${player.playMode.label}",
-                onClick = controller::cyclePlayMode,
-                modifier = Modifier.size(48.dp).then(breathLayer(phase = 2.8f, amplitude = 0.024f)),
-                shape = MaterialShapes.Cookie7Sided.toShape(),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ShapedIconButton(
-                icon = Icons.Rounded.SkipPrevious,
-                contentDescription = "上一首",
-                onClick = controller::previous,
-                modifier = Modifier.size(56.dp).then(breathLayer(phase = 1.05f, amplitude = 0.032f)),
-                shape = MaterialShapes.Cookie4Sided.toShape(),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                iconSize = 30.dp,
-            )
-            Box(contentAlignment = Alignment.Center) {
-                breath?.let { state ->
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(84.dp)
-                                .graphicsLayer {
-                                    val wave = sin(state.value * PI.toFloat())
-                                    val haloScale = 1f + wave * 0.14f
-                                    scaleX = haloScale
-                                    scaleY = haloScale
-                                    alpha = 0.20f * (1f - wave * 0.85f)
-                                }.clip(RoundedCornerShape(percent = 50))
-                                .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
-                ExpressivePlayButton(
-                    isPlaying = player.isPlaying,
-                    onClick = controller::togglePlay,
-                    modifier = breathLayer(phase = 0f, amplitude = 0.046f),
-                    size = 84.dp,
-                )
-            }
-            ShapedIconButton(
-                icon = Icons.Rounded.SkipNext,
-                contentDescription = "下一首",
-                onClick = controller::next,
-                modifier = Modifier.size(56.dp).then(breathLayer(phase = 2.1f, amplitude = 0.032f)),
-                shape = MaterialShapes.Cookie6Sided.toShape(),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                iconSize = 30.dp,
-            )
-            ShapedIconButton(
-                icon = Icons.Rounded.QueueMusic,
-                contentDescription = "播放队列",
-                onClick = { controller.setQueueExpanded(true) },
-                modifier = Modifier.size(48.dp).then(breathLayer(phase = 3.5f, amplitude = 0.024f)),
-                shape = MaterialShapes.Cookie9Sided.toShape(),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            HorizontalFloatingToolbar(
-                expanded = true,
-                modifier = Modifier,
-            ) {
-                IconButton(onClick = onOpenComments) {
-                    Icon(
-                        Icons.Rounded.ChatBubbleOutline,
-                        contentDescription = "查看评论",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onOpenLyrics) {
-                    Icon(
-                        Icons.Rounded.Subtitles,
-                        contentDescription = if (hasLyrics) "查看完整歌词" else lyricsMessage ?: "歌词",
-                        tint =
-                            if (hasLyrics) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            },
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        controller.ports.library.download(listOf(track))
-                        controller.showMessage("已把《${track.title}》加入下载队列")
-                    },
-                ) {
-                    Icon(
-                        imageVector =
-                            if (player.downloadedKeys.contains(track.key) || track.downloaded) {
-                                Icons.Rounded.DownloadDone
-                            } else {
-                                Icons.Rounded.Download
-                            },
-                        contentDescription = "下载歌曲",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        val line = currentLyricLine(lyricsLoad, position)
-                        controller.ports.lyrics.sharePoster(track, line?.text, line?.translation)
-                        controller.showMessage("正在准备歌词分享图")
-                    },
-                ) {
-                    Icon(
-                        Icons.Rounded.Share,
-                        contentDescription = "分享歌词海报",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        if (!hasLyrics && !lyricsMessage.isNullOrBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = lyricsMessage,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
+private const val COVER_LIKE_CHARGE_SECONDS = 1.5f
 
 @Composable
 private fun ExpressiveSeekBar(
@@ -1341,7 +1187,7 @@ private fun FullLyricsView(
     }
 }
 
-private fun currentLyricLine(
+internal fun currentLyricLine(
     load: LoadState<LyricsUi>,
     positionMs: Long,
 ): LyricLineUi? {
@@ -1366,7 +1212,7 @@ private fun rememberPalette(
     return palette
 }
 
-private fun formatTime(ms: Long): String {
+internal fun formatTime(ms: Long): String {
     val totalSeconds = (abs(ms) / 1000L).coerceAtLeast(0L)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60

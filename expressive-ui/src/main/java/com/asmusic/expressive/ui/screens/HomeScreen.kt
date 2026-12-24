@@ -38,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
@@ -487,30 +486,22 @@ private fun DailyFeatureCard(
     ) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(8.dp)
-                                    .clip(ExpressiveShapes.marker("今日推荐").toExpressiveShape())
-                                    .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.55f)),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "今日推荐",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(8.dp)
+                                .clip(ExpressiveShapes.marker("今日推荐").toExpressiveShape())
+                                .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.55f)),
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = playlist?.title ?: "每日精选",
-                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        text = "今日推荐",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 TextButton(
@@ -531,6 +522,12 @@ private fun DailyFeatureCard(
                     )
                 }
             }
+            Text(
+                text = playlist?.title ?: "每日精选",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.height(6.dp))
             Box(
                 modifier = Modifier.fillMaxWidth().height(if (compact) 96.dp else 112.dp),
@@ -657,30 +654,22 @@ private fun HeartModeCard(
     ) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(9.dp)
-                                    .clip(MaterialShapes.Heart.toShape())
-                                    .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.6f)),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "官方推荐",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(9.dp)
+                                .clip(MaterialShapes.Heart.toShape())
+                                .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.6f)),
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "心动模式",
-                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        text = "官方推荐",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 TextButton(
@@ -701,6 +690,12 @@ private fun HeartModeCard(
                     )
                 }
             }
+            Text(
+                text = "心动模式",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.height(6.dp))
             Box(
                 modifier = Modifier.fillMaxWidth().height(if (compact) 96.dp else 112.dp),
