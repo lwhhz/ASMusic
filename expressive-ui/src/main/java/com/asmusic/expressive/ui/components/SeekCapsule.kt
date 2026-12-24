@@ -89,8 +89,7 @@ fun SeekCapsule(
     iconSize: Dp = 34.dp,
     scrubScale: Float = 1.04f,
     handleHeightFraction: Float = 0.42f,
-    bubbleWidth: Dp = 136.dp,
-    bubbleHeight: Dp = 84.dp,
+    bubbleSize: Dp = 112.dp,
     bubbleGap: Dp = 10.dp,
     reserveBubbleSpace: Boolean = true,
     semanticsDescription: String? = null,
@@ -223,8 +222,8 @@ fun SeekCapsule(
         }
     val density = LocalDensity.current
     val bubbleVisualShape = bubbleShape.toExpressiveShape()
-    val rootHeight = if (reserveBubbleSpace) bubbleHeight + bubbleGap + capsuleHeight else capsuleHeight
-    val bubbleOverflowY = if (reserveBubbleSpace) 0.dp else -(bubbleHeight + bubbleGap)
+    val rootHeight = if (reserveBubbleSpace) bubbleSize + bubbleGap + capsuleHeight else capsuleHeight
+    val bubbleOverflowY = if (reserveBubbleSpace) 0.dp else -(bubbleSize + bubbleGap)
     val bubbleOverflowPx = with(density) { bubbleOverflowY.roundToPx() }
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(rootHeight),
@@ -232,9 +231,9 @@ fun SeekCapsule(
     ) {
         val contentWidth = maxWidth
         val bubbleX =
-            (contentWidth * shownFraction - bubbleWidth / 2f).coerceIn(
+            (contentWidth * shownFraction - bubbleSize / 2f).coerceIn(
                 0.dp,
-                (contentWidth - bubbleWidth).coerceAtLeast(0.dp),
+                (contentWidth - bubbleSize).coerceAtLeast(0.dp),
             )
         val bubbleOffsetPx = with(density) { bubbleX.roundToPx() }
         AnimatedVisibility(
@@ -251,8 +250,7 @@ fun SeekCapsule(
                 positionMs = (duration * shownFraction).toLong(),
                 durationMs = duration,
                 shape = bubbleVisualShape,
-                width = bubbleWidth,
-                height = bubbleHeight,
+                size = bubbleSize,
             )
         }
         Box(

@@ -285,7 +285,7 @@ private fun AppShell(
             // Floating bottom stack is taller than the old docked bar: keep transient messages
             // above both the mini dock and the inset navigation bar so they never cover controls.
             val floatingNavInset = if (activeRoute == null) 92.dp else 0.dp
-            val miniDockInset = if (state.player.current != null) 72.dp else 0.dp
+            val miniDockInset = if (state.player.current != null) 88.dp else 0.dp
             val baseSnackbarPadding =
                 if (state.playerExpanded) {
                     20.dp
@@ -367,7 +367,9 @@ private fun AppShell(
                                 sheet = sheet,
                                 sheetTravelPx = sheetUpTravelPx,
                                 onBarBounds = { miniBarBounds = it },
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                // Same 16dp side margins and 80dp height as the floating navigation
+                                // bar so the dock and tab bar read as one aligned bottom stack.
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                             )
                         }
                         if (activeRoute == null) {
@@ -653,8 +655,7 @@ private fun MiniPlayerBar(
     val latestOpenPlayer = rememberUpdatedState<() -> Unit> { controller.openPlayer() }
     val haptic = LocalHapticFeedback.current
     val barDensity = LocalDensity.current
-    val bubbleWidth = 136.dp
-    val bubbleHeight = 84.dp
+    val bubbleSize = 112.dp
     val bubbleGap = 10.dp
     val barGestureModifier =
         Modifier
@@ -803,7 +804,8 @@ private fun MiniPlayerBar(
                 .then(sharedSheetDragModifier)
                 .then(barGestureModifier)
                 .then(barSemanticsModifier)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .height(80.dp),
         shape = barShape,
         color = barColor,
         contentColor = onBar,
@@ -811,15 +813,15 @@ private fun MiniPlayerBar(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wideBar = maxWidth >= 560.dp
             val bubbleX =
-                (maxWidth * shownFraction - bubbleWidth / 2f).coerceIn(
+                (maxWidth * shownFraction - bubbleSize / 2f).coerceIn(
                     0.dp,
-                    (maxWidth - bubbleWidth).coerceAtLeast(0.dp),
+                    (maxWidth - bubbleSize).coerceAtLeast(0.dp),
                 )
             val bubbleOffset =
                 with(barDensity) {
                     IntOffset(
                         bubbleX.roundToPx(),
-                        -(bubbleHeight + bubbleGap).roundToPx(),
+                        -(bubbleSize + bubbleGap).roundToPx(),
                     )
                 }
             // Layer 2: played progress fills the entire dock shape and is clipped to that same shape.
@@ -833,7 +835,8 @@ private fun MiniPlayerBar(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .height(80.dp)
+                                .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CoverArt(
@@ -960,8 +963,7 @@ private fun MiniPlayerBar(
                     positionMs = (duration * shownFraction).toLong(),
                     durationMs = duration,
                     shape = bubbleShape.toExpressiveShape(),
-                    width = bubbleWidth,
-                    height = bubbleHeight,
+                    size = bubbleSize,
                 )
             }
         }

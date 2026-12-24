@@ -591,11 +591,18 @@ class ExpressiveAppRobolectricTest {
         rule.onNodeWithText("播放 6 首").performClick()
         waitForDescription("暂停")
         val bar = rule.onNodeWithContentDescription("迷你播放器")
+        val normalBarHeight = bar.fetchSemanticsNode().boundsInRoot.height
         bar.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(700)
 
         // Layer three (title/artist/lyrics/controls) is cleared while the scrub bubble floats outside.
         waitForText("总长 3:34")
+        assertEquals(
+            "long press must keep the dock at its normal height",
+            normalBarHeight,
+            bar.fetchSemanticsNode().boundsInRoot.height,
+            0.5f,
+        )
         assertTrue(
             "layer three should be hidden while scrubbing",
             rule.onAllNodesWithText("夜航信号").fetchSemanticsNodes().isEmpty(),

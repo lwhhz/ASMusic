@@ -289,3 +289,14 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 悬浮底栏联动修复：`SnackbarHost` 底距按实际底部占用动态计算（前台页 `92dp` + 迷你栏 `72dp` + `12dp`），避免消息盖住迷你播放器控件；切换 Tab 或 push/pop 路由时主动 `dismiss` 当前 snackbar，防止上一页的瞬态消息覆盖新页面底部内容。
 - 自动化：`ExpressiveAppRobolectricTest` 新增 `miniPlayerLongPressHidesLayerThreeAndShowsScrubBubble`（长按 700ms 出现“总长 3:34”且标题语义清除，拖到 75% 松手 seek 落在 45–65s）与 `playerCapsuleLongPressShowsScrubBubbleAndSeeks`（播放页胶囊长按出气泡、拖到 80% 松手 seek >150s）；`MusicPulseAndSheetTest` 新增 `randomBubbleShapeStaysInPoolAndAvoidsRepeatingPrevious`。`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（57 项，0 失败）、`:androidApp:assembleExpressiveDebug` 全部通过。
 - 真机走查（`e91fb0f`，1440×3200 @560dpi）：首页底栏悬浮显示上 12dp 小圆角、下 28dp 大圆角，迷你播放器左右下角均为小圆角；发现页分类为可横向滚动的音乐库同款 pill 按钮组；迷你栏静止长按 1.4s 与长按带轻微抖动后拖动均稳定隐藏第三层、露出第二层进度条与播放器外气泡，多次长按气泡形状随机变化（Cookie / PuffyDiamond / Slanted）且拖动过程无形变，文字清晰未被异形裁切；播放页播放胶囊长按气泡正常（`1:46 / 总长 2:30`）并随拖动更新。截图：`r9new-home.png`、`r9new-discover.png`、`r9new-longpress.png`、`r9new-scrub.png`、`r9new-player.png`、`r9new-cap.png`、`r9new-capdrag.png`。
+
+### 9.13 第九轮补充：气泡等比 MaterialShape 与主题色、迷你栏对齐悬浮底栏
+
+回退点：仍为第九轮基线 `c3e8b39`（`backup/expressive-pre-round9-20261224`）；上一提交 `3798f03` 为补充前现场。
+
+- 气泡等比不形变：`ScrubTimeBubble` 从 `136×84dp` 横向矩形改为 `112×112dp` 正方形画布，并去掉 `width/height` 参数改为单一 `size`。MaterialShapes 的归一化网格为 1:1，方形边界下 `toShape()` 的横纵缩放系数完全相同，因此任何随机形状都只等比缩放、不会被横向拉伸或纵向压扁；文案在正方形内居中排版，`水平内边距 18dp`。`SeekCapsule` 的 reserve 高度与越界偏移、迷你栏的气泡横向定位都改用统一的 `bubbleSize`。
+- 气泡跟随主题色：`ScrubTimeBubble` 不再使用 `inverseSurface/inverseOnSurface`，亮色主题采用 `primary/onPrimary`，暗色主题采用 `primaryContainer/onPrimaryContainer`，与无阴影主题色播放器的角色体系一致；文字仍保持 `tnum` 等宽数字与两行层级。
+- 迷你栏对齐悬浮底栏：`AppShell` 中迷你播放器外边距由 `horizontal 8dp / vertical 6dp` 改为与导航栏相同的 `start/end=16dp`，`MiniPlayerBar` 的 `ShapedPanel` 与内层内容行固定 `80dp` 高，与悬浮 `NavigationBar` 的 80dp 视觉高度、左右边界完全一致；中间间距 8dp（迷你栏底 4dp + 导航栏顶 4dp）。Snackbar 动态底距中迷你栏占用同步更新为 `88dp`。
+- 长按不改变进度条高度：迷你栏第三层仅做透明度隐藏、第二层进度始终 `matchParentSize` 铺满 80dp 正常栏高；长按 scrub 不缩放、不加高。新增单测断言长按前后迷你栏高度一致。
+- 自动化：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（57 项，0 失败）、`:androidApp:assembleExpressiveDebug` 通过。
+- 真机走查（`e91fb0f`）：UI 层级实测迷你播放器 `[56,2514][1384,2794]`、悬浮导航栏 `[56,2822][1384,3102]`，宽度均 1328px、高度均 280px（80dp），左右边界完全对齐；长按迷你栏第三层隐藏、第二层仍为 80dp 高，气泡为正方形主题色等比 MaterialShape（`1:46 / 总长 2:30`），拖动后位置跟随、形状不形变；播放页播放暂停胶囊长按同样显示主题色等比气泡（`1:01 / 总长 2:30`）。截图：`r10-home.png`、`r10-longpress.png`、`r10-longpress-drag.png`、`r10-player.png`、`r10-cap.png`、`r10-capdrag.png`。
