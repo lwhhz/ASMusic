@@ -120,15 +120,7 @@ fun CollectSheet(visible: Boolean, song: Song?, onDismiss: () -> Unit) {
                                     val add = !row.contains
                                     scope.launch {
                                         val outcome = bridge.collectTo(target, row, add)
-                                        bridge.showToast(
-                                            when (outcome) {
-                                                CollectOutcome.Added ->
-                                                    (if (add) "已加入「" else "已从「") + row.name + "」" + (if (add) "" else "移除")
-                                                CollectOutcome.AlreadyThere -> "「" + row.name + "」已是目标状态"
-                                                CollectOutcome.Unsupported -> "该歌单暂不支持写入"
-                                                CollectOutcome.Failed -> "操作失败，请稍后重试"
-                                            }
-                                        )
+                                        bridge.showToast(CollectOutcomePolicy.message(outcome, row.name))
                                         rows = runCatching { bridge.collectTargets(target) }.getOrDefault(rows)
                                     }
                                 }

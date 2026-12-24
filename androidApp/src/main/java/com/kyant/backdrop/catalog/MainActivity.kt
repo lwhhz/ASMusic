@@ -6,8 +6,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
@@ -21,8 +24,9 @@ import com.kyant.backdrop.catalog.appstore.music.DensityDefaults
 import com.kyant.backdrop.catalog.appstore.music.MusicApp
 import com.kyant.backdrop.catalog.appstore.music.MusicServices
 
-class MainActivity : ComponentActivity() {
-
+class MainActivity :
+    ComponentActivity(),
+    AppHost {
     companion object {
         /** 当前 Activity 实例：主界面按返回时用来把 App 送到后台。 */
         @Volatile
@@ -34,13 +38,17 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private var mediaPermissionResult: ((Boolean) -> Unit)? = null
-    private val mediaPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val callback = mediaPermissionResult
-        mediaPermissionResult = null
-        callback?.invoke(granted)
-    }
+    private val mediaPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val callback = mediaPermissionResult
+            mediaPermissionResult = null
+            callback?.invoke(granted)
+        }
 
-    internal fun requestMediaPermission(permission: String, onResult: (Boolean) -> Unit) {
+    override fun requestMediaPermission(
+        permission: String,
+        onResult: (Boolean) -> Unit,
+    ) {
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
             onResult(true)
         } else if (mediaPermissionResult == null) {
@@ -51,67 +59,56 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun launchScriptPicker() {
+        if (::picker.isInitialized) runCatching { picker.launch("*/*") }
+    }
+
+    override fun sendAppToBack() {
+        moveTaskToBack(true)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         instance = this
+        AppHost.register(this)
         installPlatformBridge(this) // keeps the legacy share Intent bridge alive
-        MusicServices.captureWindowSnapshot = { onDone -> captureWindowSnapshot(onDone) }
+        MusicServices.installWindowSnapshot { onDone -> captureWindowSnapshot(onDone) }
 
-        val config = AppConfig(this)
-        // Local recovery channel: push a cookie.txt into the app's external files dir
-        // to inject an already-authorized QR cookie (read once, then removed).
-        runCatching {
-            val cookieFile = java.io.File(getExternalFilesDir(null), "cookie.txt")
-            if (cookieFile.exists()) {
-                val raw = cookieFile.readText().trim()
-                if (raw.isNotBlank()) config.cookie = cleanCookie(raw)
-                cookieFile.delete()
+        picker =
+            registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                if (uri == null) return@registerForActivityResult
+                val name = queryDisplayName(uri) ?: "imported.js"
+                val content =
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                if (content.isNullOrBlank()) {
+                    MusicServices.bridge.showToast("文件读取失败")
+                } else {
+                    val info = MusicServices.bridge.importScript(name, content)
+                    MusicServices.bridge.showToast(
+                        when {
+                            info == null -> "脚本格式无法识别"
+                            info.enabled -> "已导入 ${info.name}"
+                            else -> "已导入 ${info.name}，请在脚本列表中手动启用"
+                        },
+                    )
+                }
             }
-        }
-        val proxy = NeteaseApi(config)
-        val direct = NeteaseDirect(config)
-        val cache = MusicCache(this)
-        // Reuse the existing player: creating a second MusicPlayer would open the same
-        // SimpleCache folder and crash with "Another SimpleCache instance uses the folder".
-        val player = PlaybackHolder.player ?: MusicPlayer(
-            this,
-            MusicServices.state,
-            { message -> MusicServices.bridge.showToast(message) },
-            onEnded = { bridge?.onTrackEnded() },
-            cacheLimitBytes = config.audioCacheLimitMb.toLong() * 1024L * 1024L
-        ).also { PlaybackHolder.player = it }
 
-        picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri == null) return@registerForActivityResult
-            val name = queryDisplayName(uri) ?: "imported.js"
-            val content = runCatching {
-                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            if (content.isNullOrBlank()) {
-                MusicServices.bridge.showToast("文件读取失败")
-            } else {
-                val info = MusicServices.bridge.importScript(name, content)
-                MusicServices.bridge.showToast(
-                    if (info != null) "已导入 ${info.name}" else "脚本解析失败，请检查 sourceInfo()"
-                )
-            }
-        }
-
-        PlaybackHolder.player = player
+        // The runtime (player + bridge + cache) is application-scoped so playback
+        // survives Activity destruction; PlaybackService owns its lifecycle.
+        val created = MusicRuntime.ensure(applicationContext)
+        bridge = created
         startFrameMonitor()
         // 冷启动预热缓存索引，避免第一次点缓存歌曲时卡在磁盘扫描上。
-        Thread { runCatching { player.warmCache() } }.start()
+        Thread { runCatching { MusicRuntime.playerOrNull()?.warmCache() } }.start()
         startService(Intent(this, PlaybackService::class.java))
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-
-        val created = MusicBridgeImpl(applicationContext, config, proxy, direct, cache, player) { picker.launch("*/*") }
-        bridge = created
-        MusicServices.bridge = created
-        created.initState()
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
@@ -121,14 +118,36 @@ class MainActivity : ComponentActivity() {
             val musicState = MusicServices.state
             DensityDefaults.original = baseDensity
             CompositionLocalProvider(
-                LocalDensity provides Density(
-                    density = baseDensity.density * musicState.uiScale,
-                    fontScale = baseDensity.fontScale
-                )
+                LocalDensity provides
+                    Density(
+                        density = baseDensity.density * musicState.uiScale,
+                        fontScale = baseDensity.fontScale,
+                    ),
             ) {
                 MusicApp()
             }
         }
+        if (savedInstanceState == null) recordStartupMetrics()
+    }
+
+    /** Logs cold-start TTID/TTFD after the first actual draw and reports fully drawn to the system. */
+    private fun recordStartupMetrics() {
+        val decor = window.decorView
+        val observer = decor.viewTreeObserver
+        observer.addOnDrawListener(
+            object : ViewTreeObserver.OnDrawListener {
+                override fun onDraw() {
+                    if (observer.isAlive) observer.removeOnDrawListener(this)
+                    decor.post {
+                        val startUptime = if (Build.VERSION.SDK_INT >= 24) Process.getStartUptimeMillis() else 0L
+                        val ttid = if (startUptime > 0L) SystemClock.uptimeMillis() - startUptime else -1L
+                        reportFullyDrawn()
+                        val ttfd = if (startUptime > 0L) SystemClock.uptimeMillis() - startUptime else -1L
+                        Log.i("StartupMetrics", "TTID=${ttid}ms TTFD=${ttfd}ms")
+                    }
+                }
+            },
+        )
     }
 
     override fun onResume() {
@@ -153,9 +172,13 @@ class MainActivity : ComponentActivity() {
         runCatching {
             android.view.PixelCopy.request(window, full, { result ->
                 if (result == android.view.PixelCopy.SUCCESS) {
-                    val small = android.graphics.Bitmap.createScaledBitmap(
-                        full, (w / 10).coerceAtLeast(1), (h / 10).coerceAtLeast(1), true
-                    )
+                    val small =
+                        android.graphics.Bitmap.createScaledBitmap(
+                            full,
+                            (w / 10).coerceAtLeast(1),
+                            (h / 10).coerceAtLeast(1),
+                            true,
+                        )
                     full.recycle()
                     onDone(small.asImageBitmap())
                 } else {
@@ -169,23 +192,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-        }
-    }.getOrNull()
+    private fun queryDisplayName(uri: Uri): String? =
+        runCatching {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        }.getOrNull()
 
     override fun onDestroy() {
+        AppHost.unregister(this)
         if (instance === this) instance = null
         // 取消帧回调：否则它会一直持有本 Activity 的引用并永久自我重投。
-        frameCallback?.let { android.view.Choreographer.getInstance().removeFrameCallback(it) }
+        frameCallback?.let {
+            android.view.Choreographer
+                .getInstance()
+                .removeFrameCallback(it)
+        }
         frameCallback = null
-        bridge?.release()
-        PlaybackHolder.player = null
-        stopService(Intent(this, PlaybackService::class.java))
+        bridge = null
+        // Playback runtime and PlaybackService are process-scoped; do not release
+        // the player or stop the service when the Activity goes away.
         super.onDestroy()
     }
+
     /**
      * 轻量帧监控：Choreographer 每帧回调，统计掉帧分布。
      * 设备无 root、trace_processor 也不可达，用这个替代 Perfetto 做第一手定位。
@@ -204,32 +234,35 @@ class MainActivity : ComponentActivity() {
         var jank = 0
         var worst = 0L
         var windowStart = System.currentTimeMillis()
-        val cb = object : android.view.Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                val now = System.currentTimeMillis()
-                if (last != 0L) {
-                    val dt = now - last
-                    frames++
-                    if (dt > 20) {
-                        jank++
-                        if (dt > worst) worst = dt
-                        Log.d("ASMusicFrame", "jank dt=${dt}ms page=${MusicServices.state.debugPage}")
+        val cb =
+            object : android.view.Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    val now = System.currentTimeMillis()
+                    if (last != 0L) {
+                        val dt = now - last
+                        frames++
+                        if (dt > 20) {
+                            jank++
+                            if (dt > worst) worst = dt
+                            Log.d("ASMusicFrame", "jank dt=${dt}ms page=${MusicServices.state.debugPage}")
+                        }
                     }
+                    last = now
+                    if (now - windowStart >= 5000) {
+                        Log.d(
+                            "ASMusicFrame",
+                            "frames=$frames jank=$jank worst=${worst}ms heart=${MusicServices.state.heartMode} " +
+                                "page=${MusicServices.state.debugPage}",
+                        )
+                        frames = 0
+                        jank = 0
+                        worst = 0L
+                        windowStart = now
+                    }
+                    choreographer.postFrameCallback(this)
                 }
-                last = now
-                if (now - windowStart >= 5000) {
-                    Log.d(
-                        "ASMusicFrame",
-                        "frames=$frames jank=$jank worst=${worst}ms heart=${MusicServices.state.heartMode} " +
-                            "page=${MusicServices.state.debugPage}"
-                    )
-                    frames = 0; jank = 0; worst = 0L; windowStart = now
-                }
-                choreographer.postFrameCallback(this)
             }
-        }
         frameCallback = cb
         choreographer.postFrameCallback(cb)
     }
-
 }

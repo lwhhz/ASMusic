@@ -22,6 +22,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -125,7 +126,7 @@ internal fun PlaylistOrderHandle(
                 }
             },
         contentAlignment = Alignment.Center
-    ) { Txt("≡", AS.rowTitle().copy(color = AS.Text2)) }
+    ) { Txt("≡", AS.rowTitle().copy(color = AS.Text2), Modifier.clearAndSetSemantics {}) }
 }
 
 // ---------------------------------------------------------------------------
@@ -150,10 +151,23 @@ fun TodayPage(
     LaunchedEffect(state.loggedIn) {
         heartPool = runCatching { bridge.heartPoolSongs() }.getOrDefault(emptyList())
     }
-    var cards by remember { mutableStateOf(Fixtures.todayCards(state.todayKinds)) }
+    var cards by remember { mutableStateOf(emptyList<Playlist>()) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableStateOf(0) }
 
-    LaunchedEffect(state.todayKinds, state.loggedIn) {
-        cards = runCatching { bridge.todayCards() }.getOrElse { Fixtures.todayCards(state.todayKinds) }
+    LaunchedEffect(state.todayKinds, state.loggedIn, retryTick) {
+        loading = true
+        loadError = null
+        if (!state.loggedIn) {
+            cards = emptyList()
+        } else {
+            val fetched = runCatching { bridge.todayCards() }
+            cards = fetched.getOrElse { emptyList() }
+            loadError = fetched.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                ?: if (cards.isEmpty()) "加载失败，请检查网络后重试" else null
+        }
+        loading = false
     }
 
     Column(
@@ -190,6 +204,22 @@ fun TodayPage(
                     }
                 )
             }
+            if (cards.isEmpty()) {
+                when {
+                    !state.loggedIn -> LoadErrorState(
+                        title = "尚未登录",
+                        message = "登录网易云后同步每日推荐与个人歌单"
+                    )
+                    loading -> Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                        Txt("正在加载…", AS.subtitle())
+                    }
+                    else -> LoadErrorState(
+                        title = "加载失败",
+                        message = loadError ?: "请检查网络后重试",
+                        onRetry = { retryTick++ }
+                    )
+                }
+            }
             cards.forEachIndexed { index, playlist ->
                 PlaylistCard(
                     playlist,
@@ -207,6 +237,36 @@ fun TodayPage(
     }
 }
 
+
+/** 列表/搜索失败时的统一错误态，不再回落到演示数据。 */
+@Composable
+fun LoadErrorState(
+    title: String,
+    message: String,
+    onRetry: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = AS.PagePad, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Txt(title, AS.sectionTitle())
+        Spacer(Modifier.height(8.dp))
+        Txt(message, AS.subtitle())
+        if (onRetry != null) {
+            Spacer(Modifier.height(16.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(AS.Blue)
+                    .tap(onRetry)
+                    .padding(horizontal = 20.dp, vertical = 9.dp)
+            ) {
+                Txt("重试", AS.body().copy(fontSize = 14.sp, color = Color.White))
+            }
+        }
+    }
+}
 
 /**
  * 纯 Compose 实现的玻璃材质（不采样背景，避免平台层 backdrop 在本机崩溃）：
@@ -336,14 +396,31 @@ fun NewReleasesPage(
 ) {
     val state = MusicServices.state
     val bridge = MusicServices.bridge
-    var releases by remember { mutableStateOf(Fixtures.newReleases) }
+    var releases by remember { mutableStateOf<List<Playlist>>(emptyList()) }
     var albums by remember { mutableStateOf<List<Playlist>>(emptyList()) }
     var charts by remember { mutableStateOf<List<Playlist>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableStateOf(0) }
 
-    LaunchedEffect(state.loggedIn) {
-        releases = runCatching { bridge.newReleases() }.getOrDefault(Fixtures.newReleases)
-        albums = runCatching { bridge.newAlbums() }.getOrDefault(emptyList())
-        charts = runCatching { bridge.toplists() }.getOrDefault(emptyList())
+    LaunchedEffect(state.loggedIn, retryTick) {
+        loading = true
+        loadError = null
+        val fetched = runCatching {
+            val r = bridge.newReleases()
+            val a = bridge.newAlbums()
+            val c = bridge.toplists()
+            Triple(r, a, c)
+        }
+        val triple = fetched.getOrNull()
+        releases = triple?.first ?: emptyList()
+        albums = triple?.second ?: emptyList()
+        charts = triple?.third ?: emptyList()
+        loadError = fetched.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+            ?: if (releases.isEmpty() && albums.isEmpty() && charts.isEmpty()) {
+                "加载失败，请检查网络后重试"
+            } else null
+        loading = false
     }
     // 大卡展示最新专辑；专辑没有预载歌曲，点击直接进专辑页。
     val showcase = albums.ifEmpty { releases }
@@ -362,7 +439,22 @@ fun NewReleasesPage(
                 Spacer(Modifier.height(6.dp))
             }
         }
-        item(key = "slides") {
+        if (showcase.isEmpty() && allSongs.isEmpty()) {
+            item(key = "empty") {
+                if (loading) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                        Txt("正在加载…", AS.subtitle())
+                    }
+                } else {
+                    LoadErrorState(
+                        title = if (loadError != null) "加载失败" else "暂无新歌",
+                        message = loadError ?: "稍后再来看看",
+                        onRetry = { retryTick++ }
+                    )
+                }
+            }
+        }
+        if (showcase.isNotEmpty()) item(key = "slides") {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val slideWidth = maxWidth - 40.dp
                 Row(
@@ -395,24 +487,26 @@ fun NewReleasesPage(
             }
             Spacer(Modifier.height(AS.SectionGap))
         }
-        item(key = "latest-header") {
-            Column {
-                SectionHeader(
-                    "最新单曲",
-                    "刚刚上架的新声音",
-                    Modifier.padding(horizontal = AS.PagePad)
-                )
-                Spacer(Modifier.height(12.dp))
+        if (allSongs.isNotEmpty()) {
+            item(key = "latest-header") {
+                Column {
+                    SectionHeader(
+                        "最新单曲",
+                        "刚刚上架的新声音",
+                        Modifier.padding(horizontal = AS.PagePad)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
             }
-        }
-        items(allSongs.take(10), key = { it.id }, contentType = { "song-row" }) { song ->
-            Box(Modifier.padding(horizontal = AS.PagePad)) {
-                SongRow(
-                    song,
-                    playing = state.currentSong?.id == song.id && state.playing,
-                    onOpen = { onOpenSong(allSongs, song) },
-                    onPlay = { bridge.toggleSong(allSongs, song) }
-                )
+            items(allSongs.take(10), key = { it.id }, contentType = { "song-row" }) { song ->
+                Box(Modifier.padding(horizontal = AS.PagePad)) {
+                    SongRow(
+                        song,
+                        playing = state.currentSong?.id == song.id && state.playing,
+                        onOpen = { onOpenSong(allSongs, song) },
+                        onPlay = { bridge.toggleSong(allSongs, song) }
+                    )
+                }
             }
         }
         if (charts.isNotEmpty()) {
@@ -480,16 +574,37 @@ fun MyPlaylistsPage(
 ) {
     val state = MusicServices.state
     val bridge = MusicServices.bridge
-    var lists by remember { mutableStateOf(Fixtures.personalPlaylists) }
+    var lists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
     var profile by remember { mutableStateOf<UserProfile?>(null) }
+    var profileError by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableStateOf(0) }
     var localLists by remember { mutableStateOf<List<LocalPlaylist>>(emptyList()) }
     var createLocalOpen by remember { mutableStateOf(false) }
     var localDraft by remember { mutableStateOf("") }
     val localScope = rememberCoroutineScope()
 
-    LaunchedEffect(state.loggedIn) {
-        lists = runCatching { bridge.personalPlaylists() }.getOrDefault(Fixtures.personalPlaylists)
-        profile = runCatching { bridge.profile() }.getOrNull()
+    LaunchedEffect(state.loggedIn, retryTick) {
+        loading = true
+        loadError = null
+        if (!state.loggedIn) {
+            lists = emptyList()
+            profile = null
+            profileError = false
+        } else {
+            val fetched = runCatching {
+                val l = bridge.personalPlaylists()
+                val p = bridge.profile()
+                l to p
+            }
+            lists = fetched.getOrNull()?.first.orEmpty()
+            profile = fetched.getOrNull()?.second
+            profileError = profile == null
+            loadError = fetched.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                ?: if (lists.isEmpty()) "加载失败，请检查网络后重试" else null
+        }
+        loading = false
     }
     var editingOrder by remember { mutableStateOf(false) }
     var orderReady by remember { mutableStateOf(false) }
@@ -518,17 +633,35 @@ fun MyPlaylistsPage(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(AS.CardRadius))
                 .background(AS.Card)
-                .tap(onOpenAccounts ?: onAvatar)
+                .tap {
+                if (profileError) {
+                    retryTick++
+                } else {
+                    (onOpenAccounts ?: onAvatar)()
+                }
+            }
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AvatarArt(size = 54.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Txt(profile?.nickname ?: "未链接账号", AS.rowTitle().copy(fontSize = 18.sp))
                 Txt(
-                    if (state.loggedIn) "已链接网易云音乐" else "链接网易云账号以同步歌单",
-                    AS.subtitle().copy(fontSize = 13.sp)
+                    profile?.nickname
+                        ?: state.nickname
+                        ?: if (state.loggedIn) "网易云用户" else "未链接账号",
+                    AS.rowTitle().copy(fontSize = 18.sp)
+                )
+                Txt(
+                    when {
+                        profileError -> "资料加载失败，点击卡片重试"
+                        state.loggedIn -> "已链接网易云音乐"
+                        else -> "链接网易云账号以同步歌单"
+                    },
+                    AS.subtitle().copy(
+                        fontSize = 13.sp,
+                        color = if (profileError) AS.Blue else AS.Text2
+                    )
                 )
             }
         }
@@ -602,7 +735,17 @@ fun MyPlaylistsPage(
                 val ordered = orderPlaylistEntries(entries, displayOrder) { it.first }
                 val orderedKeys = ordered.map { it.first }
                 Column(Modifier.padding(horizontal = AS.PagePad)) {
-                    if (local && ordered.isEmpty()) Txt("点「新建」创建本地歌单", AS.subtitle())
+                    when {
+                        local && ordered.isEmpty() -> Txt("点「新建」创建本地歌单", AS.subtitle())
+                        !local && !state.loggedIn -> Txt("登录网易云后同步歌单", AS.subtitle())
+                        !local && ordered.isEmpty() && loading -> Txt("正在加载…", AS.subtitle())
+                        !local && ordered.isEmpty() && loadError != null -> LoadErrorState(
+                            title = "歌单加载失败",
+                            message = loadError.orEmpty(),
+                            onRetry = { retryTick++ }
+                        )
+                        !local && ordered.isEmpty() -> Txt("暂无歌单", AS.subtitle())
+                    }
                     ordered.forEach { (entryKey, playlist) ->
                         key(entryKey) {
                             Row(verticalAlignment = Alignment.CenterVertically) {

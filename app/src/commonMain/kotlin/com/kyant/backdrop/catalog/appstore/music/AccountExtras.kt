@@ -54,6 +54,11 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -300,6 +305,7 @@ fun QrLoginSheet(visible: Boolean, onDismiss: () -> Unit) {
     var qr by remember { mutableStateOf<ImageBitmap?>(null) }
     var status by remember { mutableStateOf("正在生成二维码…") }
     var serverText by remember { mutableStateOf(state.serverUrl) }
+    var tokenText by remember { mutableStateOf(state.proxyToken) }
     var reload by remember { mutableStateOf(0) }
 
     LaunchedEffect(visible, state.directMode, reload) {
@@ -423,14 +429,31 @@ fun QrLoginSheet(visible: Boolean, onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.width(8.dp))
                 SheetButton("保存", onClick = {
-                    bridge.setServerUrl(serverText)
-                    bridge.showToast("已保存：$serverText")
+                    bridge.setServerUrl(serverText.trim())
+                    bridge.setProxyToken(tokenText)
+                    bridge.showToast("已保存：${serverText.trim()}")
                     reload++
                 })
             }
+            Spacer(Modifier.height(10.dp))
+            Txt("代理 Token（仅非本机代理需要）", AS.caption().copy(color = AS.Text3))
+            Spacer(Modifier.height(8.dp))
+            BasicTextField(
+                value = tokenText,
+                onValueChange = { tokenText = it },
+                singleLine = true,
+                textStyle = AS.body().copy(fontSize = 13.sp),
+                cursorBrush = SolidColor(AS.Blue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AS.CardElevated)
+                    .padding(10.dp)
+            )
             Spacer(Modifier.height(12.dp))
             Txt(
-                "USB 调试时可先执行 adb reverse tcp:3000 tcp:3000，再填 http://127.0.0.1:3000。",
+                "USB 调试时可先执行 adb reverse tcp:3000 tcp:3000，再填 http://127.0.0.1:3000。" +
+                    "局域网代理需使用 HTTPS，或在电脑端设置 HOST=0.0.0.0 与 ASMUSIC_TOKEN，并在此填入同一 Token。",
                 AS.caption()
             )
         }
@@ -449,7 +472,7 @@ fun ScriptImportSheet(visible: Boolean, onDismiss: () -> Unit) {
     var url by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
-    fun importRemote(rawUrl: String, catalogId: String = "") {
+    fun importRemote(rawUrl: String, catalogId: String = "", expectedSha256: String = "") {
         if (busy) return
         val trimmed = rawUrl.trim()
         if (!trimmed.startsWith("https://")) {
@@ -458,13 +481,15 @@ fun ScriptImportSheet(visible: Boolean, onDismiss: () -> Unit) {
         }
         busy = true
         scope.launch {
-            val info = bridge.importScriptFromUrl(trimmed, catalogId)
+            val info = bridge.importScriptFromUrl(trimmed, catalogId, expectedSha256)
             busy = false
             if (info != null) {
-                bridge.showToast(if (catalogId.isBlank()) "已导入 ${info.name}" else "已导入/更新 ${info.name}")
+                val prefix = if (catalogId.isBlank()) "已导入 " else "已导入/更新 "
+                val state = if (info.enabled) "已启用" else "请在列表中手动启用"
+                bridge.showToast(prefix + info.name + " · " + state)
                 url = ""
             } else {
-                bridge.showToast("导入失败，请检查链接或网络")
+                bridge.showToast("导入失败，请检查链接、网络或内容校验")
             }
         }
     }
@@ -505,7 +530,7 @@ fun ScriptImportSheet(visible: Boolean, onDismiss: () -> Unit) {
                                     maxLines = 2
                                 )
                             }
-                            SheetButton(if (script.enabled) "已启用" else "启用", onClick = {
+                            SheetButton(if (script.enabled) "停用" else "启用", onClick = {
                                 bridge.setScriptEnabled(script.id, !script.enabled)
                             })
                             Spacer(Modifier.width(6.dp))
@@ -551,7 +576,9 @@ fun ScriptImportSheet(visible: Boolean, onDismiss: () -> Unit) {
             )
 
             Spacer(Modifier.height(22.dp))
-            Txt("内置音源（pdone/lx-music-source）", AS.caption().copy(color = AS.Text3))
+            Txt("内置音源（pdone/lx-music-source @ ${PdoneCatalogCommit.take(7)}）", AS.caption().copy(color = AS.Text3))
+            Spacer(Modifier.height(4.dp))
+            Txt("已固定到该提交；导入时校验脚本 SHA-256，不匹配会拒绝导入。", AS.caption())
             Spacer(Modifier.height(8.dp))
             PdoneScriptSources.forEach { source ->
                 val installed = state.scripts.firstOrNull {
@@ -580,7 +607,7 @@ fun ScriptImportSheet(visible: Boolean, onDismiss: () -> Unit) {
                         SheetButton(
                             if (busy) "…" else if (installed != null) "更新" else "导入",
                             onClick = {
-                                if (!busy) importRemote(source.url, source.id)
+                                if (!busy) importRemote(source.url, source.id, source.sha256)
                             }
                         )
                         if (installed != null) {
@@ -599,7 +626,7 @@ fun ScriptImportSheet(visible: Boolean, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(8.dp))
             Txt(
-                "支持 LX Music 自定义音源（lx.on / lx.send / lx.request），以及 sourceInfo() + resolve(songJson) 简单协议。脚本在应用进程内执行，请仅导入可信来源。",
+                "支持 LX Music 自定义音源（lx.on / lx.send / lx.request），以及 sourceInfo() + resolve(songJson) 简单协议。导入后默认不启用；脚本在设备本地 Node 运行时中执行，请仅导入可信来源。",
                 AS.caption()
             )
         }
@@ -660,10 +687,18 @@ fun TodayCardPicker(visible: Boolean, onDismiss: () -> Unit) {
                 .weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            itemsIndexed(order, key = { _, kind -> kind }) { _, kind ->
+            itemsIndexed(order, key = { _, kind -> kind }) { index, kind ->
                 val checked = kind in state.todayKinds
                 val isDragging = dragging == kind
                 val isSettling = settlingKind == kind
+                fun moveKind(to: Int) {
+                    val currentOrder = order
+                    val from = currentOrder.indexOf(kind)
+                    if (from < 0 || to !in currentOrder.indices || to == from) return
+                    val mutable = currentOrder.toMutableList().apply { add(to, removeAt(from)) }
+                    order = mutable
+                    bridge.setTodayKinds(mutable.filter { it in state.todayKinds })
+                }
                 val scale by animateFloatAsState(
                     targetValue = if (isDragging) 1.025f else 1f,
                     animationSpec = spring(dampingRatio = .72f, stiffness = 420f),
@@ -683,6 +718,13 @@ fun TodayCardPicker(visible: Boolean, onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (isDragging) AS.Blue.copy(alpha = .20f) else AS.CardElevated)
                         .padding(horizontal = 14.dp)
+                        .semantics {
+                            stateDescription = if (checked) "已勾选" else "未勾选"
+                            customActions = buildList {
+                                if (index > 0) add(CustomAccessibilityAction("上移") { moveKind(index - 1); true })
+                                if (index < order.lastIndex) add(CustomAccessibilityAction("下移") { moveKind(index + 1); true })
+                            }
+                        }
                         .pointerInput(kind) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
@@ -704,11 +746,7 @@ fun TodayCardPicker(visible: Boolean, onDismiss: () -> Unit) {
                                     if (shift != 0) {
                                         val to = (from + shift).coerceIn(0, currentOrder.lastIndex)
                                         if (to != from) {
-                                            val mutable = currentOrder.toMutableList()
-                                            mutable.removeAt(from)
-                                            mutable.add(to, kind)
-                                            order = mutable
-                                            bridge.setTodayKinds(mutable.filter { it in state.todayKinds })
+                                            moveKind(to)
                                             dragOffset -= (to - from) * rowHeightPx
                                         }
                                     }
@@ -726,7 +764,7 @@ fun TodayCardPicker(visible: Boolean, onDismiss: () -> Unit) {
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Txt("≡", AS.caption().copy(fontSize = 14.sp, color = AS.Text3))
+                    Txt("≡", AS.caption().copy(fontSize = 14.sp, color = AS.Text3), Modifier.clearAndSetSemantics {})
                     Spacer(Modifier.width(10.dp))
                     Txt(Fixtures.labelOf(kind), AS.body(), Modifier.weight(1f))
                     Box(
@@ -734,7 +772,7 @@ fun TodayCardPicker(visible: Boolean, onDismiss: () -> Unit) {
                             .background(if (checked) AS.Blue else Color.Transparent),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (checked) Txt("✓", AS.body().copy(fontSize = 12.sp, color = Color.White))
+                        if (checked) Txt("✓", AS.body().copy(fontSize = 12.sp, color = Color.White), Modifier.clearAndSetSemantics {})
                     }
                 }
             }
@@ -1099,19 +1137,37 @@ internal fun SettingSlider(
     onChange: (Float) -> Unit
 ) {
     val backdrop = rememberCardBackdrop()
+    val latest = value()
+    // Track the finger locally while dragging; committed once on release so
+    // DataStore isn't written (and downstream WebView/Player config isn't rebuilt)
+    // on every touch-move frame.
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember(latest) { mutableFloatStateOf(latest) }
+    val shown = if (dragging) dragValue else latest
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Txt(label, AS.body().copy(fontSize = 15.sp), Modifier.weight(1f))
-            Txt(display(value()), AS.subtitle().copy(fontSize = 13.sp))
+            Txt(display(shown), AS.subtitle().copy(fontSize = 13.sp))
         }
         Spacer(Modifier.height(6.dp))
         LiquidSlider(
-            value = value,
-            onValueChange = onChange,
+            // Call value() here instead of capturing `latest`: LiquidSlider keeps the
+            // first lambda instance in its long-lived snapshotFlow, so a captured
+            // value would snap the thumb back after release.
+            value = { if (dragging) dragValue else value() },
+            onValueChange = {
+                dragging = true
+                dragValue = it
+            },
             valueRange = range,
             visibilityThreshold = ((range.endInclusive - range.start) / 1000f).coerceAtLeast(1e-4f),
             backdrop = backdrop,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            onValueChangeFinished = {
+                val committed = dragValue
+                dragging = false
+                onChange(committed)
+            }
         )
     }
 }

@@ -65,6 +65,11 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -293,7 +298,7 @@ private fun DockPlayerRow(
                 Modifier
                     .size(coverSize)
                     .clip(RoundedCornerShape(12.dp))
-                    .tap(onOpen)
+                    .tap(onOpen, "打开正在播放：${song.name}")
             ) {
                 CoverImage(song.coverUrl, song.id, Modifier.fillMaxSize())
             }
@@ -320,7 +325,7 @@ private fun DockPlayerRow(
             }
             Spacer(Modifier.width(4.dp))
             Box(
-                Modifier.size(hitSize).clip(CircleShape).tap(onLike),
+                Modifier.size(hitSize).clip(CircleShape).tap(onLike, if (liked) "取消喜欢" else "喜欢"),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
@@ -334,7 +339,7 @@ private fun DockPlayerRow(
             PlayPauseButton(playing = playing, onClick = onToggle, size = playSize, filled = true)
             Spacer(Modifier.width(2.dp))
             Box(
-                Modifier.size(hitSize).clip(CircleShape).tap(onNext),
+                Modifier.size(hitSize).clip(CircleShape).tap(onNext, "下一首"),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
@@ -428,7 +433,7 @@ fun FullPlayerPage(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DockCircle(onClick = onCloseRequest) {
+                DockCircle(onClick = onCloseRequest, label = "收起播放器") {
                     Image(
                         imageVector = Iconoir.arrowLeft,
                         contentDescription = null,
@@ -443,7 +448,7 @@ fun FullPlayerPage(
                         color = Color.White.copy(alpha = .82f)
                     )
                 )
-                DockCircle(onClick = onShare) {
+                DockCircle(onClick = onShare, label = "分享歌曲") {
                     Image(
                         imageVector = Iconoir.share,
                         contentDescription = null,
@@ -458,7 +463,7 @@ fun FullPlayerPage(
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(26.dp))
-                    .tap(onOpenLyrics)
+                    .tap(onOpenLyrics, "打开歌词：${song.name}")
             ) {
                 CoverImage(song.coverUrl, song.id, Modifier.fillMaxSize())
             }
@@ -690,7 +695,7 @@ internal fun PlayerControlsBar(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            DockCircle(onClick = onPrevious, size = 48.dp) {
+            DockCircle(onClick = onPrevious, size = 48.dp, label = "上一首") {
                 Image(
                     imageVector = Iconoir.skipPrev,
                     contentDescription = null,
@@ -701,7 +706,7 @@ internal fun PlayerControlsBar(
             Spacer(Modifier.width(26.dp))
             PlayPauseButton(playing = playing, onClick = onToggle, size = 72.dp, filled = true)
             Spacer(Modifier.width(26.dp))
-            DockCircle(onClick = onNext, size = 48.dp) {
+            DockCircle(onClick = onNext, size = 48.dp, label = "下一首") {
                 Image(
                     imageVector = Iconoir.skipNext,
                     contentDescription = null,
@@ -717,6 +722,7 @@ internal fun PlayerControlsBar(
 private fun DockCircle(
     onClick: () -> Unit,
     size: Dp = 36.dp,
+    label: String? = null,
     content: @Composable () -> Unit
 ) {
     Box(
@@ -724,7 +730,7 @@ private fun DockCircle(
             .size(size)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = .10f))
-            .tap(onClick),
+            .tap(onClick, label),
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -771,6 +777,14 @@ private fun PlayerSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> 
             Modifier
                 .fillMaxWidth()
                 .height(24.dp)
+                .semantics {
+                    contentDescription = "播放进度"
+                    progressBarRangeInfo = ProgressBarRangeInfo(base, 0f..1f)
+                    setProgress { target ->
+                        if (durationMs > 0) onSeek((target.coerceIn(0f, 1f) * durationMs).toLong())
+                        true
+                    }
+                }
                 .pointerInput(durationMs) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)

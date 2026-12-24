@@ -4,12 +4,12 @@
 
 ## 这个项目是什么
 
-一个**界面与播放链路的研究型项目**：Compose Multiplatform 写的音乐播放器，播放地址完全由**用户自己导入的 JS 音源脚本**在运行时解析。
+一个**界面与播放链路的研究型项目**：Compose Multiplatform 写的音乐播放器，播放地址优先由**用户自己导入的 JS 音源脚本**在运行时解析；JS 音源不可用时，网易云歌曲会回退到官方取流接口。
 
 因此：
 
-- 仓库**不包含、也不会包含**任何音源地址、会员账号、破解接口
-- 播放不出来，绝大多数情况是**没有导入可用音源**，不是程序 bug
+- 仓库**不包含、也不会包含**任何第三方音源地址、会员账号或破解接口
+- 网易云歌曲在没有 JS 音源时可以尝试官方接口；其他平台播放不出来，绝大多数情况是**没有导入可用音源**，不是程序 bug
 
 ## Issue / PR
 
@@ -39,8 +39,12 @@
 git clone https://github.com/lwhhz/ASMusic.git
 cd ASMusic
 bash scripts/fetch-node-libs.sh      # 下载 Node.js 运行时（约 70 MB，不入库）
-./gradlew :androidApp:assembleDebug
+./gradlew :androidApp:assembleExpressiveDebug
+# 官方正式分发版本
+./gradlew :androidApp:assembleExpressiveRelease
 ```
+
+Expressive 由独立 `expressive` 分支维护和发布；`main` 仅保留 classic 旧版源码作为历史归档，请勿把两套分发混在同一分支提交发布。
 
 - JDK 21，Android SDK 见 `androidApp/build.gradle.kts`
 - 签名：把 keystore 放到 `keys/appstore-release.jks`，密码写在 `local.properties`

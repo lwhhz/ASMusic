@@ -19,7 +19,6 @@ import kotlin.random.Random
  * phone no longer needs a PC-side Node proxy (and adb reverse) to log in.
  */
 internal object NeteaseCrypto {
-
     private const val IV = "0102030405060708"
     private const val PRESET_KEY = "0CoJUm6Qyw8W8jud"
     private const val BASE62 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -31,17 +30,23 @@ internal object NeteaseCrypto {
             "7a46bee255932575cce10b424d813cfe4875d3e82047b97ddef52741d546b8e289dc6935b3ece0462" +
             "db0a22b8e7"
 
-    private fun aesCbcBase64(text: String, key: String): String {
+    private fun aesCbcBase64(
+        text: String,
+        key: String,
+    ): String {
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
         cipher.init(
             Cipher.ENCRYPT_MODE,
             SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
-            IvParameterSpec(IV.toByteArray(Charsets.UTF_8))
+            IvParameterSpec(IV.toByteArray(Charsets.UTF_8)),
         )
         return Base64.encodeToString(cipher.doFinal(text.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
 
-    private fun aesEcbHex(text: String, key: String): String {
+    private fun aesEcbHex(
+        text: String,
+        key: String,
+    ): String {
         val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"))
         return cipher.doFinal(text.toByteArray(Charsets.UTF_8)).joinToString("") {
@@ -54,22 +59,29 @@ internal object NeteaseCrypto {
         return digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }
 
-    data class Weapi(val params: String, val encSecKey: String)
+    data class Weapi(
+        val params: String,
+        val encSecKey: String,
+    )
 
     fun weapi(json: String): Weapi {
         val secret = buildString { repeat(16) { append(BASE62[Random.nextInt(BASE62.length)]) } }
         val params = aesCbcBase64(aesCbcBase64(json, PRESET_KEY), secret)
         val reversed = secret.reversed().toByteArray(Charsets.UTF_8)
         val message = BigInteger(1, reversed)
-        val encrypted = message.modPow(
-            BigInteger(PUB_EXP, 16),
-            BigInteger(MODULUS, 16)
-        )
+        val encrypted =
+            message.modPow(
+                BigInteger(PUB_EXP, 16),
+                BigInteger(MODULUS, 16),
+            )
         val hex = encrypted.toString(16).padStart(256, '0')
         return Weapi(params, hex)
     }
 
-    fun eapi(path: String, json: String): String {
+    fun eapi(
+        path: String,
+        json: String,
+    ): String {
         val digest = md5Hex("nobody${path}use${json}md5forencrypt")
         val data = "$path-36cd479b6b5-$json-36cd479b6b5-$digest"
         return aesEcbHex(data, EAPI_KEY)

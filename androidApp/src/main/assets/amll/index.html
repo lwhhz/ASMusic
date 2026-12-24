@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<!-- Pixi compiles shader sync helpers with new Function, so 'unsafe-eval' is required;
+     inline/remote scripts remain forbidden (only same-origin bundle.js/page.js). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <link rel="stylesheet" href="bundle.css">
+<link rel="icon" href="data:,">
 <style>
   html, body {
     margin: 0;

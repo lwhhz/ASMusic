@@ -8,8 +8,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.media.MediaExtractor
-import android.media.MediaMetadataRetriever
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -35,118 +35,157 @@ import java.net.URL
 import java.util.Locale
 
 /** Shared Android music library and the persistent index of ASMusic audio downloads. */
-internal class SharedMusic(context: Context) {
+internal class SharedMusic(
+    context: Context,
+) {
     private val app = context.applicationContext
     private val resolver = app.contentResolver
     private val index = app.getSharedPreferences("shared_music_downloads_v1", Context.MODE_PRIVATE)
 
-    fun readPermission(): String = if (Build.VERSION.SDK_INT >= 33) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
+    fun readPermission(): String =
+        if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
 
     fun canScan(): Boolean = app.checkSelfPermission(readPermission()) == PackageManager.PERMISSION_GRANTED
 
-    suspend fun scan(): List<Song> = withContext(Dispatchers.IO) {
-        if (!canScan()) return@withContext emptyList()
-        val audio = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val modern = Build.VERSION.SDK_INT >= 29
-        val columns = arrayListOf("_id", "title", "_display_name", "artist", "album", "duration", "_size", "track")
-        columns += if (modern) "volume_name" else "_data"
-        val downloads = index.all.values.filterIsInstance<String>().toHashSet()
-        try {
-            resolver.query(
-                audio, columns.toTypedArray(),
-                if (modern) "is_music != 0 AND _size > 0 AND is_pending = 0" else "is_music != 0 AND _size > 0",
-                null, "title COLLATE NOCASE ASC, _id ASC"
-            )?.use { cursor ->
-                buildList {
-                    while (cursor.moveToNext()) {
-                        currentCoroutineContext().ensureActive()
-                        val collection = if (Build.VERSION.SDK_INT >= 29) {
-                            cursor.text("volume_name")?.let { MediaStore.Audio.Media.getContentUri(it) } ?: audio
-                        } else audio
-                        val uri = ContentUris.withAppendedId(collection, cursor.number("_id")).toString()
-                        val name = cursor.text("title") ?: cursor.text("_display_name")?.substringBeforeLast('.')
-                        val legacyFile = if (modern) null else cursor.text("_data")?.let { Uri.fromFile(File(it)).toString() }
-                        add(Song(
-                            id = syntheticSongId(MusicPlatform.Local, uri),
-                            name = name ?: "未知曲目",
-                            artist = cursor.text("artist") ?: "未知艺人",
-                            album = cursor.text("album").orEmpty(),
-                            durationMs = cursor.number("duration").coerceAtLeast(0L),
-                            trackNo = (cursor.number("track") % 1000).toInt().coerceAtLeast(1),
-                            genre = "",
-                            bitrateKbps = 0,
-                            sizeBytes = cursor.number("_size"),
-                            platform = MusicPlatform.Local,
-                            sourceId = uri,
-                            downloaded = uri in downloads || (legacyFile != null && legacyFile in downloads)
-                        ))
-                    }
-                }
-            }.orEmpty()
-        } catch (_: SecurityException) {
-            // Permission can be revoked while the scan is starting.
-            emptyList()
+    suspend fun scan(): List<Song> =
+        withContext(Dispatchers.IO) {
+            if (!canScan()) return@withContext emptyList()
+            val audio = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val modern = Build.VERSION.SDK_INT >= 29
+            val columns = arrayListOf("_id", "title", "_display_name", "artist", "album", "duration", "_size", "track")
+            columns += if (modern) "volume_name" else "_data"
+            val downloads =
+                index.all.values
+                    .filterIsInstance<String>()
+                    .toHashSet()
+            try {
+                resolver
+                    .query(
+                        audio,
+                        columns.toTypedArray(),
+                        if (modern) "is_music != 0 AND _size > 0 AND is_pending = 0" else "is_music != 0 AND _size > 0",
+                        null,
+                        "title COLLATE NOCASE ASC, _id ASC",
+                    )?.use { cursor ->
+                        buildList {
+                            while (cursor.moveToNext()) {
+                                currentCoroutineContext().ensureActive()
+                                val collection =
+                                    if (Build.VERSION.SDK_INT >= 29) {
+                                        cursor.text("volume_name")?.let { MediaStore.Audio.Media.getContentUri(it) } ?: audio
+                                    } else {
+                                        audio
+                                    }
+                                val uri = ContentUris.withAppendedId(collection, cursor.number("_id")).toString()
+                                val name = cursor.text("title") ?: cursor.text("_display_name")?.substringBeforeLast('.')
+                                val legacyFile = if (modern) null else cursor.text("_data")?.let { Uri.fromFile(File(it)).toString() }
+                                add(
+                                    Song(
+                                        id = syntheticSongId(MusicPlatform.Local, uri),
+                                        name = name ?: "未知曲目",
+                                        artist = cursor.text("artist") ?: "未知艺人",
+                                        album = cursor.text("album").orEmpty(),
+                                        durationMs = cursor.number("duration").coerceAtLeast(0L),
+                                        trackNo = (cursor.number("track") % 1000).toInt().coerceAtLeast(1),
+                                        genre = "",
+                                        bitrateKbps = 0,
+                                        sizeBytes = cursor.number("_size"),
+                                        platform = MusicPlatform.Local,
+                                        sourceId = uri,
+                                        downloaded = uri in downloads || (legacyFile != null && legacyFile in downloads),
+                                    ),
+                                )
+                            }
+                        }
+                    }.orEmpty()
+            } catch (_: SecurityException) {
+                // Permission can be revoked while the scan is starting.
+                emptyList()
+            }
         }
-    }
 
-    data class DownloadedLibrary(val sourceKeys: Set<String>, val songs: List<Song>)
+    data class DownloadedLibrary(
+        val sourceKeys: Set<String>,
+        val songs: List<Song>,
+    )
 
-    suspend fun scanDownloads(): DownloadedLibrary = withContext(Dispatchers.IO) {
-        val sourceKeys = mutableSetOf<String>()
-        val songsByUri = linkedMapOf<String, Song>()
-        for ((key, entry) in index.all) {
-            currentCoroutineContext().ensureActive()
-            val value = entry as? String ?: continue
-            val uri = Uri.parse(value)
-            if (!isReadable(uri)) continue
-            sourceKeys += key
-            songsByUri.getOrPut(value) { downloadedSong(uri) }
+    suspend fun scanDownloads(): DownloadedLibrary =
+        withContext(Dispatchers.IO) {
+            val sourceKeys = mutableSetOf<String>()
+            val songsByUri = linkedMapOf<String, Song>()
+            for ((key, entry) in index.all) {
+                currentCoroutineContext().ensureActive()
+                val value = entry as? String ?: continue
+                val uri = Uri.parse(value)
+                if (!isReadable(uri)) continue
+                sourceKeys += key
+                songsByUri.getOrPut(value) { downloadedSong(uri) }
+            }
+            DownloadedLibrary(sourceKeys, songsByUri.values.sortedBy { it.name.lowercase(Locale.ROOT) })
         }
-        DownloadedLibrary(sourceKeys, songsByUri.values.sortedBy { it.name.lowercase(Locale.ROOT) })
-    }
 
     private fun downloadedSong(uri: Uri): Song {
         val value = uri.toString()
         val file = uri.path?.takeIf { uri.scheme == ContentResolver.SCHEME_FILE }?.let(::File)
         val size = file?.length() ?: 0L
         val displayName = uri.lastPathSegment.orEmpty().let { if (file != null) file.name else it }
-        val fallback = Song(
-            id = syntheticSongId(MusicPlatform.Local, value),
-            name = downloadTitle(displayName), artist = "未知艺人", durationMs = 0L,
-            genre = "", bitrateKbps = 0, sizeBytes = size, platform = MusicPlatform.Local,
-            sourceId = value, downloaded = true
-        )
+        val fallback =
+            Song(
+                id = syntheticSongId(MusicPlatform.Local, value),
+                name = downloadTitle(displayName),
+                artist = "未知艺人",
+                durationMs = 0L,
+                genre = "",
+                bitrateKbps = 0,
+                sizeBytes = size,
+                platform = MusicPlatform.Local,
+                sourceId = value,
+                downloaded = true,
+            )
         if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
-            val info = try {
-                resolver.query(uri, arrayOf("title", "_display_name", "artist", "album", "duration", "_size"),
-                    null, null, null)?.use { cursor ->
-                    if (!cursor.moveToFirst()) null else fallback.copy(
-                        name = cursor.text("title")?.let(::withoutDownloadSuffix)
-                            ?: downloadTitle(cursor.text("_display_name") ?: displayName),
-                        artist = cursor.text("artist") ?: fallback.artist,
-                        album = cursor.text("album").orEmpty(),
-                        durationMs = cursor.number("duration").coerceAtLeast(0L),
-                        sizeBytes = cursor.number("_size").coerceAtLeast(0L)
-                    )
+            val info =
+                try {
+                    resolver
+                        .query(
+                            uri,
+                            arrayOf("title", "_display_name", "artist", "album", "duration", "_size"),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            if (!cursor.moveToFirst()) {
+                                null
+                            } else {
+                                fallback.copy(
+                                    name =
+                                        cursor.text("title")?.let(::withoutDownloadSuffix)
+                                            ?: downloadTitle(cursor.text("_display_name") ?: displayName),
+                                    artist = cursor.text("artist") ?: fallback.artist,
+                                    album = cursor.text("album").orEmpty(),
+                                    durationMs = cursor.number("duration").coerceAtLeast(0L),
+                                    sizeBytes = cursor.number("_size").coerceAtLeast(0L),
+                                )
+                            }
+                        }
+                } catch (_: RuntimeException) {
+                    null
                 }
-            } catch (_: RuntimeException) {
-                null
-            }
             if (info != null) return info
         }
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(app, uri)
+
             fun field(key: Int) = retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
             fallback.copy(
                 name = field(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: fallback.name,
                 artist = field(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: fallback.artist,
                 album = field(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
-                durationMs = field(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                durationMs = field(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
             )
         } catch (_: Exception) {
             fallback
@@ -155,11 +194,9 @@ internal class SharedMusic(context: Context) {
         }
     }
 
-    private fun downloadTitle(displayName: String): String =
-        withoutDownloadSuffix(displayName.substringBeforeLast('.'))
+    private fun downloadTitle(displayName: String): String = withoutDownloadSuffix(displayName.substringBeforeLast('.'))
 
-    private fun withoutDownloadSuffix(name: String): String =
-        downloadSuffix.replace(name, "").trim().ifBlank { "未知曲目" }
+    private fun withoutDownloadSuffix(name: String): String = downloadSuffix.replace(name, "").trim().ifBlank { "未知曲目" }
 
     /** File URIs are used by downloads recorded before scoped storage. */
     fun canPlayLocal(value: String): Boolean {
@@ -172,69 +209,91 @@ internal class SharedMusic(context: Context) {
     }
 
     /** Checks stored audio before returning it. Call on a background dispatcher. */
-    fun uriFor(song: Song): String? = when {
-        song.platform == MusicPlatform.Local -> song.sourceId.takeIf { it.isNotBlank() && isReadable(Uri.parse(it)) }
-        else -> indexedUri(song.platformKey)
-    }
+    fun uriFor(song: Song): String? =
+        when {
+            song.platform == MusicPlatform.Local -> song.sourceId.takeIf { it.isNotBlank() && isReadable(Uri.parse(it)) }
+            else -> indexedUri(song.platformKey)
+        }
 
     /** Checks stored audio before marking it as downloaded. Call on a background dispatcher. */
     fun downloadedKeys(): Set<String> = index.all.keys.filterTo(mutableSetOf()) { indexedUri(it) != null }
 
-    suspend fun download(song: Song, url: String): String = withContext(Dispatchers.IO) {
-        downloadLock.withLock {
-            uriFor(song)?.let { return@withLock it }
-            if (song.platform == MusicPlatform.Local) throw IOException("本地歌曲不可下载")
-            if (Build.VERSION.SDK_INT < 29 && app.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
-                PackageManager.PERMISSION_GRANTED
-            ) throw SecurityException("下载需要存储写入权限")
-
-            val connection = openAudioConnection(url)
-            try {
-                val declaredLength = connection.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
-                if (declaredLength == 0L) throw IOException("音源返回空文件")
-                connection.inputStream.buffered().use { input ->
-                    val format = audioFormat(input, connection)
-                    val suffix = syntheticSongId(song.platform, song.sourceId.ifBlank { song.id.toString() }).toString(16)
-                    val label = listOf(song.name, song.artist).filter(String::isNotBlank).joinToString(" - ")
-                    val stem = label.replace(unsafeFileChars, "_").trim(' ', '.').take(56).ifBlank { "ASMusic" }
-                    val name = "$stem [$suffix].${format.extension}"
-                    if (Build.VERSION.SDK_INT >= 29) writeMediaStore(song.platformKey, name, format.mime, input, declaredLength)
-                    else writeLegacy(song.platformKey, name, format.mime, input, declaredLength)
+    suspend fun download(
+        song: Song,
+        url: String,
+    ): String =
+        withContext(Dispatchers.IO) {
+            downloadLock.withLock {
+                uriFor(song)?.let { return@withLock it }
+                if (song.platform == MusicPlatform.Local) throw IOException("本地歌曲不可下载")
+                if (Build.VERSION.SDK_INT < 29 && app.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    throw SecurityException("下载需要存储写入权限")
                 }
-            } finally {
-                connection.disconnect()
+
+                val connection = openAudioConnection(url)
+                try {
+                    val declaredLength = connection.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                    if (declaredLength == 0L) throw IOException("音源返回空文件")
+                    connection.inputStream.buffered().use { input ->
+                        val format = audioFormat(input, connection)
+                        val suffix = syntheticSongId(song.platform, song.sourceId.ifBlank { song.id.toString() }).toString(16)
+                        val label = listOf(song.name, song.artist).filter(String::isNotBlank).joinToString(" - ")
+                        val stem =
+                            label
+                                .replace(unsafeFileChars, "_")
+                                .trim(' ', '.')
+                                .take(56)
+                                .ifBlank { "ASMusic" }
+                        val name = "$stem [$suffix].${format.extension}"
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            writeMediaStore(song.platformKey, name, format.mime, input, declaredLength)
+                        } else {
+                            writeLegacy(song.platformKey, name, format.mime, input, declaredLength)
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
             }
         }
-    }
 
     private fun indexedUri(key: String): String? = index.getString(key, null)?.takeIf { isReadable(Uri.parse(it)) }
 
-    private fun isReadable(uri: Uri): Boolean = try {
-        when (uri.scheme) {
-            ContentResolver.SCHEME_CONTENT -> resolver.openAssetFileDescriptor(uri, "r")?.use { it.length != 0L } == true
-            ContentResolver.SCHEME_FILE -> uri.path?.let { File(it).run { isFile && canRead() && length() > 0L } } == true
-            else -> false
+    private fun isReadable(uri: Uri): Boolean =
+        try {
+            when (uri.scheme) {
+                ContentResolver.SCHEME_CONTENT -> resolver.openAssetFileDescriptor(uri, "r")?.use { it.length != 0L } == true
+                ContentResolver.SCHEME_FILE -> uri.path?.let { File(it).run { isFile && canRead() && length() > 0L } } == true
+                else -> false
+            }
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
         }
-    } catch (_: IOException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    } catch (_: IllegalArgumentException) {
-        false
-    }
 
     @android.annotation.TargetApi(29)
     private suspend fun writeMediaStore(
-        key: String, name: String, mime: String, input: InputStream, declaredLength: Long
+        key: String,
+        name: String,
+        mime: String,
+        input: InputStream,
+        declaredLength: Long,
     ): String {
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/ASMusic/")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-            ?: throw IOException("无法创建音乐文件")
+        val values =
+            ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/ASMusic/")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        val uri =
+            resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+                ?: throw IOException("无法创建音乐文件")
         var saved = false
         try {
             val output = resolver.openOutputStream(uri, "w") ?: throw IOException("无法写入音乐文件")
@@ -253,7 +312,11 @@ internal class SharedMusic(context: Context) {
 
     @Suppress("DEPRECATION")
     private suspend fun writeLegacy(
-        key: String, name: String, mime: String, input: InputStream, declaredLength: Long
+        key: String,
+        name: String,
+        mime: String,
+        input: InputStream,
+        declaredLength: Long,
     ): String {
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "ASMusic")
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("无法创建音乐目录")
@@ -270,9 +333,11 @@ internal class SharedMusic(context: Context) {
             currentCoroutineContext().ensureActive()
             val stem = name.substringBeforeLast('.')
             val extension = name.substringAfterLast('.')
-            val target = generateSequence(0) { it + 1 }.map { n ->
-                File(dir, if (n == 0) name else "$stem ($n).$extension")
-            }.first { !it.exists() }
+            val target =
+                generateSequence(0) { it + 1 }
+                    .map { n ->
+                        File(dir, if (n == 0) name else "$stem ($n).$extension")
+                    }.first { !it.exists() }
             if (!stage.renameTo(target)) throw IOException("无法发布音乐文件")
             published = target
             val result = persist(key, Uri.fromFile(target))
@@ -286,14 +351,22 @@ internal class SharedMusic(context: Context) {
         }
     }
 
-    private fun persist(key: String, uri: Uri): String = uri.toString().also { value ->
-        if (!index.edit().putString(key, value).commit()) {
-            index.edit().remove(key).apply()
-            throw IOException("无法保存下载记录")
+    private fun persist(
+        key: String,
+        uri: Uri,
+    ): String =
+        uri.toString().also { value ->
+            if (!index.edit().putString(key, value).commit()) {
+                index.edit().remove(key).apply()
+                throw IOException("无法保存下载记录")
+            }
         }
-    }
 
-    private suspend fun copyComplete(input: InputStream, output: OutputStream, declaredLength: Long) {
+    private suspend fun copyComplete(
+        input: InputStream,
+        output: OutputStream,
+        declaredLength: Long,
+    ) {
         val buffer = ByteArray(64 * 1024)
         var received = 0L
         while (true) {
@@ -314,9 +387,10 @@ internal class SharedMusic(context: Context) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(app, uri, null)
-            val audioTracks = (0 until extractor.trackCount).filter { track ->
-                extractor.getTrackFormat(track).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            }
+            val audioTracks =
+                (0 until extractor.trackCount).filter { track ->
+                    extractor.getTrackFormat(track).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                }
             if (audioTracks.isEmpty()) throw IOException("音源未包含可播放的音频")
             extractor.selectTrack(audioTracks.first())
             if (extractor.sampleTime < 0L) throw IOException("音源未包含可播放的音频数据")
@@ -341,15 +415,21 @@ internal class SharedMusic(context: Context) {
                         val encoding = connection.getHeaderField("Content-Encoding")
                         if (connection.getHeaderField("Content-Range") != null ||
                             (!encoding.isNullOrBlank() && !encoding.equals("identity", ignoreCase = true))
-                        ) throw IOException("音源返回了不完整或不支持编码的文件")
+                        ) {
+                            throw IOException("音源返回了不完整或不支持编码的文件")
+                        }
                         keep = true
                         return connection
                     }
+
                     301, 302, 303, 307, 308 -> {
                         val location = connection.getHeaderField("Location") ?: throw IOException("音源重定向地址无效")
                         url = URL(url, location)
                     }
-                    else -> throw IOException("音源下载失败（HTTP $status）")
+
+                    else -> {
+                        throw IOException("音源下载失败（HTTP $status）")
+                    }
                 }
             } finally {
                 if (!keep) connection.disconnect()
@@ -358,10 +438,21 @@ internal class SharedMusic(context: Context) {
         throw IOException("音源重定向次数过多")
     }
 
-    private data class AudioFormat(val extension: String, val mime: String)
+    private data class AudioFormat(
+        val extension: String,
+        val mime: String,
+    )
 
-    private fun audioFormat(input: InputStream, connection: HttpURLConnection): AudioFormat {
-        val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+    private fun audioFormat(
+        input: InputStream,
+        connection: HttpURLConnection,
+    ): AudioFormat {
+        val contentType =
+            connection.contentType
+                .orEmpty()
+                .substringBefore(';')
+                .trim()
+                .lowercase(Locale.ROOT)
         if (contentType.startsWith("text/") || "mpegurl" in contentType || contentType == "application/json") {
             throw IOException("音源未返回音频文件")
         }
@@ -374,25 +465,36 @@ internal class SharedMusic(context: Context) {
             length += count
         }
         input.reset()
-        fun has(offset: Int, marker: String): Boolean = length >= offset + marker.length &&
-            marker.indices.all { i -> header[offset + i].toInt() == marker[i].code }
-        val extension = when {
-            has(0, "fLaC") -> "flac"
-            has(0, "OggS") -> "ogg"
-            has(0, "RIFF") && has(8, "WAVE") -> "wav"
-            has(4, "ftyp") -> "m4a"
-            has(0, "ID3") && contentType !in setOf("audio/aac", "audio/aacp") -> "mp3"
-            else -> null
-        }
-        val pathExtension = connection.url.path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+
+        fun has(
+            offset: Int,
+            marker: String,
+        ): Boolean =
+            length >= offset + marker.length &&
+                marker.indices.all { i -> header[offset + i].toInt() == marker[i].code }
+        val extension =
+            when {
+                has(0, "fLaC") -> "flac"
+                has(0, "OggS") -> "ogg"
+                has(0, "RIFF") && has(8, "WAVE") -> "wav"
+                has(4, "ftyp") -> "m4a"
+                has(0, "ID3") && contentType !in setOf("audio/aac", "audio/aacp") -> "mp3"
+                else -> null
+            }
+        val pathExtension =
+            connection.url.path
+                .substringAfterLast('.', "")
+                .lowercase(Locale.ROOT)
         return extension?.let(formats::get)
             ?: formats[contentType.substringAfter('/')]
             ?: formats[pathExtension]
             ?: AudioFormat("mp3", "audio/mpeg") // MediaExtractor validates the actual audio before publication.
     }
 
-    private fun Cursor.text(column: String): String? = getString(getColumnIndexOrThrow(column))
-        ?.trim()?.takeUnless { it.isBlank() || it == MediaStore.UNKNOWN_STRING }
+    private fun Cursor.text(column: String): String? =
+        getString(getColumnIndexOrThrow(column))
+            ?.trim()
+            ?.takeUnless { it.isBlank() || it == MediaStore.UNKNOWN_STRING }
 
     private fun Cursor.number(column: String): Long = getLong(getColumnIndexOrThrow(column))
 
@@ -400,21 +502,22 @@ internal class SharedMusic(context: Context) {
         private val downloadLock = Mutex()
         private val downloadSuffix = Regex(""" \[-?[a-f0-9]+\](?: \(\d+\))?$""")
         private val unsafeFileChars = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
-        private val formats = mapOf(
-            "mp3" to AudioFormat("mp3", "audio/mpeg"),
-            "mpeg" to AudioFormat("mp3", "audio/mpeg"),
-            "flac" to AudioFormat("flac", "audio/flac"),
-            "x-flac" to AudioFormat("flac", "audio/flac"),
-            "ogg" to AudioFormat("ogg", "audio/ogg"),
-            "opus" to AudioFormat("opus", "audio/ogg"),
-            "wav" to AudioFormat("wav", "audio/wav"),
-            "x-wav" to AudioFormat("wav", "audio/wav"),
-            "aac" to AudioFormat("aac", "audio/aac"),
-            "mp4" to AudioFormat("m4a", "audio/mp4"),
-            "m4a" to AudioFormat("m4a", "audio/mp4"),
-            "x-m4a" to AudioFormat("m4a", "audio/mp4"),
-            "amr" to AudioFormat("amr", "audio/amr"),
-            "webm" to AudioFormat("webm", "audio/webm")
-        )
+        private val formats =
+            mapOf(
+                "mp3" to AudioFormat("mp3", "audio/mpeg"),
+                "mpeg" to AudioFormat("mp3", "audio/mpeg"),
+                "flac" to AudioFormat("flac", "audio/flac"),
+                "x-flac" to AudioFormat("flac", "audio/flac"),
+                "ogg" to AudioFormat("ogg", "audio/ogg"),
+                "opus" to AudioFormat("opus", "audio/ogg"),
+                "wav" to AudioFormat("wav", "audio/wav"),
+                "x-wav" to AudioFormat("wav", "audio/wav"),
+                "aac" to AudioFormat("aac", "audio/aac"),
+                "mp4" to AudioFormat("m4a", "audio/mp4"),
+                "m4a" to AudioFormat("m4a", "audio/mp4"),
+                "x-m4a" to AudioFormat("m4a", "audio/mp4"),
+                "amr" to AudioFormat("amr", "audio/amr"),
+                "webm" to AudioFormat("webm", "audio/webm"),
+            )
     }
 }

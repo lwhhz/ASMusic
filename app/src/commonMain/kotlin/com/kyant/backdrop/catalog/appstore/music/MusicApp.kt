@@ -1094,22 +1094,22 @@ fun MusicApp() {
             modifier = Modifier.fillMaxSize().zIndex(22f)
         )
 
-        // Always composed: keeps the AMLL page (and its Pixi background) warm so the
-        // immersive view opens without a visible load. Sits at 1 dp behind everything
-        // while closed.
+        // AMLL WebView (Pixi textures + JS heap) only exists while the immersive page is
+        // open. Optional "后台预加载" is off by default; if enabled it stays warm while
+        // playing and is released 60 s after playback stops.
         val surfaceSong = (if (lyricsLayerVisible) immersiveSong else null) ?: state.currentSong
-        // A1: keep the AMLL WebView (Pixi textures + JS heap) only while playing or
-        // while the immersive page is open; release it 60 s after playback stops.
         var surfaceAllowed by remember { mutableStateOf(false) }
         LaunchedEffect(state.playing, state.currentSong?.id, immersiveOpen, state.keepAmllWarm) {
             if (!state.keepAmllWarm) {
-                surfaceAllowed = immersiveOpen
+                surfaceAllowed = AmllSurfacePolicy.shouldShowSurface(
+                    immersiveOpen, keepWarm = false, playing = state.playing
+                )
                 return@LaunchedEffect
             }
-            if (state.playing || immersiveOpen) {
+            if (AmllSurfacePolicy.shouldShowSurface(immersiveOpen, keepWarm = true, playing = state.playing)) {
                 surfaceAllowed = true
             } else {
-                delay(60_000)
+                delay(AmllSurfacePolicy.WARM_IDLE_RELEASE_MS)
                 if (!state.playing && !immersiveOpen) surfaceAllowed = false
             }
         }
@@ -1307,16 +1307,25 @@ private fun PlaylistDetailPage(
     var songs by remember(playlistId) { mutableStateOf<List<Song>>(emptyList()) }
     var playlist by remember(playlistId) { mutableStateOf<Playlist?>(null) }
     var loading by remember(playlistId) { mutableStateOf(true) }
+    var loadError by remember(playlistId) { mutableStateOf<MusicLoadError?>(null) }
+    var retryTick by remember(playlistId) { mutableStateOf(0) }
     var albumDesc by remember(playlistId) { mutableStateOf<String?>(null) }
     var managing by remember(playlistId) { mutableStateOf(false) }
     var likedPlaylist by remember(playlistId) { mutableStateOf(false) }
 
-    LaunchedEffect(playlistId, isAlbum) {
+    LaunchedEffect(playlistId, isAlbum, retryTick) {
         loading = true
+        loadError = null
         // Album page: opened from the album name on a song's detail page.
         if (isAlbum) {
-            val list = runCatching { bridge.albumSongs(playlistId) }.getOrNull()
-                ?: runCatching { bridge.playlistSongs(playlistId) }.getOrNull().orEmpty()
+            val albumSongs = runCatching { bridge.albumSongs(playlistId) }.getOrNull()
+            val list = albumSongs.orEmpty()
+            if (albumSongs == null) {
+                loadError = MusicLoadError(
+                    MusicLoadErrorKind.Unknown,
+                    "专辑加载失败，请检查网络后重试"
+                )
+            }
             songs = list
             val head = list.firstOrNull()
             playlist = Playlist(
@@ -1345,9 +1354,6 @@ private fun PlaylistDetailPage(
         val card = cards.firstOrNull { it.id == playlistId }
         val meta = card
             ?: (mine + releases + charts).firstOrNull { it.id == playlistId }
-            ?: (Fixtures.todayCards(Fixtures.allTodayKinds) +
-                Fixtures.personalPlaylists + Fixtures.newReleases)
-                .firstOrNull { it.id == playlistId }
 
         // Render instantly from what the card already knows.
         if (!card?.songs.isNullOrEmpty()) {
@@ -1356,20 +1362,31 @@ private fun PlaylistDetailPage(
             loading = false
         }
 
-        val fetched: List<Song>? = when {
-            meta == null -> runCatching { bridge.playlistSongs(playlistId) }.getOrNull()
-            meta.kind == PlaylistKind.Daily -> runCatching { bridge.dailySongs() }.getOrNull()
-            meta.kind == PlaylistKind.PrivateFm -> null
-            Fixtures.isVirtualCard(meta.id) -> null
-            meta.kind == PlaylistKind.NewRelease ->
-                runCatching { bridge.albumSongs(meta.id) }.getOrNull()
-                    ?: runCatching { bridge.playlistSongs(meta.id) }.getOrNull()
-            else -> runCatching { bridge.playlistSongs(meta.id) }.getOrNull()
+        val fetchedResult: MusicLoadResult<List<Song>> = when {
+            meta == null -> bridge.playlistSongsResult(playlistId)
+            meta.kind == PlaylistKind.Daily -> {
+                val result = runCatching { bridge.dailySongs() }
+                MusicLoadResult(
+                    result.getOrDefault(emptyList()),
+                    result.exceptionOrNull()?.let {
+                        MusicLoadError(MusicLoadErrorKind.Unknown, "每日推荐加载失败，请稍后重试")
+                    }
+                )
+            }
+            meta.kind == PlaylistKind.PrivateFm -> MusicLoadResult(emptyList())
+            Fixtures.isVirtualCard(meta.id) -> MusicLoadResult(emptyList())
+            meta.kind == PlaylistKind.NewRelease -> {
+                val album = runCatching { bridge.albumSongs(meta.id) }.getOrNull()
+                if (album != null) MusicLoadResult(album)
+                else bridge.playlistSongsResult(meta.id)
+            }
+            else -> bridge.playlistSongsResult(meta.id)
         }
-        if (!fetched.isNullOrEmpty()) {
-            songs = fetched
+        if (fetchedResult.value.isNotEmpty()) {
+            songs = fetchedResult.value
         } else if (songs.isEmpty()) {
-            songs = runCatching { bridge.playlistSongs(playlistId) }.getOrNull().orEmpty()
+            if (fetchedResult.error != null) loadError = fetchedResult.error
+            songs = fetchedResult.value
         }
 
         val count = songs.size
@@ -1384,19 +1401,24 @@ private fun PlaylistDetailPage(
                 kind = PlaylistKind.Custom,
                 songs = songs
             )
-            else -> meta.copy(
-                songs = songs,
-                songCount = shown,
-                coverUrl = meta.coverUrl ?: songs.firstOrNull()?.coverUrl,
-                subtitle = when (meta.kind) {
-                    PlaylistKind.Daily -> "根据你的口味生成 · $shown 首"
-                    PlaylistKind.PrivateFm -> "私人漫游 · $shown 首"
-                    PlaylistKind.NewRelease ->
-                        if (Fixtures.isVirtualCard(meta.id)) "本周新上架 · $shown 首"
-                        else "共 $shown 首"
-                    else -> if (shown > 0) "共 $shown 首" else meta.subtitle
-                }
-            )
+            else -> {
+                val total = meta.songCount
+                val countText = if (count in 1 until total) "已加载 $count / 共 $total 首"
+                else "共 ${if (count > 0) count else total} 首"
+                meta.copy(
+                    songs = songs,
+                    songCount = shown,
+                    coverUrl = meta.coverUrl ?: songs.firstOrNull()?.coverUrl,
+                    subtitle = when (meta.kind) {
+                        PlaylistKind.Daily -> "根据你的口味生成 · $shown 首"
+                        PlaylistKind.PrivateFm -> "私人漫游 · $shown 首"
+                        PlaylistKind.NewRelease ->
+                            if (Fixtures.isVirtualCard(meta.id)) "本周新上架 · $shown 首"
+                            else countText
+                        else -> if (shown > 0) countText else meta.subtitle
+                    }
+                )
+            }
         }
         loading = false
     }
@@ -1487,8 +1509,22 @@ private fun PlaylistDetailPage(
         }
         if (songs.isEmpty()) {
             item(key = "empty") {
-                Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                    Txt(if (loading) "正在加载…" else "这张歌单暂时没有可播放的歌曲", AS.caption())
+                when {
+                    loading -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                        Txt("正在加载…", AS.caption())
+                    }
+                    loadError != null -> LoadErrorState(
+                        title = when (loadError?.kind) {
+                            MusicLoadErrorKind.LoginRequired -> "需要登录"
+                            MusicLoadErrorKind.RiskControl -> "加载受限"
+                            else -> if (isAlbum) "专辑加载失败" else "歌单加载失败"
+                        },
+                        message = loadError?.message ?: "请稍后重试",
+                        onRetry = { retryTick++ }
+                    )
+                    else -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                        Txt("这张歌单暂时没有可播放的歌曲", AS.caption())
+                    }
                 }
             }
         } else {

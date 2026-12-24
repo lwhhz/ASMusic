@@ -15,6 +15,8 @@
 > ⚠️ **本项目不是网易云音乐官方客户端**，与网易云音乐、Apple、AMLL 项目均无隶属关系。
 > 仅用于个人学习与本地界面/播放链路研究，请使用你自己的账号，不要用于商业用途或二次分发版权内容。
 
+> 📱 **安装要求**：Android 6.0（API 23）及以上，CPU 为 **arm64-v8a**（当前 APK 仅包含 arm64 原生库，32 位 ARM / x86 设备无法安装）。应用内「设置 → 全面自检 → 运行环境 → CPU 架构」可查看当前设备 ABI；发布页：[GitHub Releases](https://github.com/lwhhz/ASMusic/releases)。
+
 ## 功能
 
 ### 界面
@@ -42,7 +44,7 @@
 - 播放进度条、系统媒体控制、网络异常后按播放键自动重试续播
 
 ### 多平台
-- **网易云 / QQ 音乐 / 酷狗音乐 登录**：设置 › 账号与登录，三平台各自扫码（QQ 请用**手机 QQ**扫码），cookie 只保存在本机
+- **网易云 / QQ 音乐 / 酷狗音乐 登录**：设置 › 账号与登录，三平台各自扫码（QQ 请用**手机 QQ**扫码），cookie/token 仅保存在本机，经 Android Keystore AES-GCM 加密且不进入系统备份或设备迁移
 - **聚合搜索**：搜索时并发请求已勾选平台，合并去重后按平台色标注来源 tag；每个平台可在账号页单独开关
 - **搜索历史**：输入框为空时展示最近 20 条，可单条删除或一键清空
 - **头像**：可跟随主账号、选某个平台的头像，或从相册选一张本地图片
@@ -109,12 +111,15 @@ python scripts/align-elf-16kb.py --check androidApp/src/main/jniLibs/arm64-v8a/l
 ### 4. 编译
 
 ```bash
-# Debug
-./gradlew :androidApp:assembleDebug
+# 官方正式分发：Material 3 Expressive（独立包名 com.asmusic.app.expressive）
+./gradlew :androidApp:assembleExpressiveDebug
+./gradlew :androidApp:assembleExpressiveRelease
 
-# Release（需要签名，见下）
-./gradlew :androidApp:assembleRelease
+# 检查 Expressive UI 模块没有反向依赖经典界面、Haze 或 backdrop
+./gradlew :expressive-ui:verifyExpressiveBoundary
 ```
+
+**发布与分支策略**：Expressive 是当前官方正式分发版本，由独立的 `expressive` 分支维护与发布；`main` 只保留旧 classic 液态玻璃版本作为历史归档，不再作为发布目标，也不要与 Expressive 混在同一发布分支。classic 变体仅作源码档案保留，不再参与新版本的并排对比或发布验收。详细设计与验证记录见 [docs/ASMusic-M3-Expressive-Redesign.md](docs/ASMusic-M3-Expressive-Redesign.md)。
 
 ### 5. 签名（发布版）
 
@@ -166,13 +171,13 @@ appstore-compose/
 UI (Compose)  ── MusicBridge ──▶ MusicBridgeImpl
                                    ├─ NeteaseDirect / NodeSourceResolver → 音源 URL
                                    ├─ MusicPlayer (Media3 + SimpleCache)
-                                   └─ ScriptEngine (Rhino / Node.js 执行 JS 音源)
+                                   └─ ScriptEngine（解析脚本头部元数据）/ Node.js 执行 JS 音源
 ```
 
 ## 已知限制
 
 - 只支持 **arm64-v8a**（Node.js Mobile 运行时限制）
-- 音频播放依赖 JS 音源脚本，**没有内置任何音源**
+- 音频播放优先使用用户导入的 JS 音源脚本；未启用脚本或脚本全部失败时，网易云歌曲会回退到官方取流接口，其他平台仍需要可用的 JS 音源
 - 沉浸式歌词依赖 WebView + WebGL2（Android System WebView 需为现代版本）
 - 部分歌曲在 TTML 库里没有条目，会退回网易云 YRC 或行级歌词
 
@@ -189,7 +194,7 @@ UI (Compose)  ── MusicBridge ──▶ MusicBridgeImpl
 - [AMLL · Apple Music-like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics)（AGPL-3.0）— 沉浸式歌词渲染与背景
 - [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)（CC0）— 逐字歌词数据
 - [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）— 液态玻璃组件
-- [androidx.media3](https://github.com/androidx/media)、[Haze](https://github.com/chrisbanes/haze)、[Rhino](https://github.com/mozilla/rhino) 等
+- [androidx.media3](https://github.com/androidx/media)、[Haze](https://github.com/chrisbanes/haze) 等
 
 ## 免责声明
 

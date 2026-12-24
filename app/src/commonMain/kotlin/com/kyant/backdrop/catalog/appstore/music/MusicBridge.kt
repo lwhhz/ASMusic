@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import kotlin.concurrent.Volatile
 
 /** Severity of a self-check row. [Warn] is "runs, but something is off". */
 enum class SelfCheckLevel { Pass, Warn, Fail }
@@ -80,7 +81,7 @@ class MusicState {
      * 因为 lyric/comments/songDetail 等接口只收 Long，拿合成 id 去问网易云会
      * 拿到别人的歌词/评论（静默错数据）。按插入顺序淘汰。
      */
-    val platformIndex = mutableMapOf<Long, PlatformRef>()
+    val platformIndex = BoundedCache<Long, PlatformRef>(PLATFORM_INDEX_MAX)
 
     // ---- 搜索历史与参与平台（M4/T10、T11） ----
     /** 搜索历史，最近优先，最多 20 条；由 AppConfig 持久化。 */
@@ -92,13 +93,10 @@ class MusicState {
      * 详情页只拿到一个 Long，需要靠它反查「这是 QQ 的歌、还有哪些平台也有」。
      * 容量有限，按插入顺序淘汰；它不是播放缓存，丢了最多详情页显示不全。
      */
-    val songCache = mutableMapOf<Long, Song>()
+    val songCache = BoundedCache<Long, Song>(SONG_CACHE_MAX)
 
     fun cacheSong(song: Song) {
-        if (!songCache.containsKey(song.id) && songCache.size >= 300) {
-            songCache.keys.firstOrNull()?.let { songCache.remove(it) }
-        }
-        songCache[song.id] = song
+        songCache.put(song.id, song)
     }
 
     /** 按合成 id 反查歌曲；未知返回 null。 */
@@ -111,16 +109,55 @@ class MusicState {
     var searchPlatformsConfigured by mutableStateOf(false)
 
     fun rememberPlatform(id: Long, platform: MusicPlatform, sourceId: String) {
-        if (!platformIndex.containsKey(id) && platformIndex.size >= PLATFORM_INDEX_MAX) {
-            platformIndex.keys.firstOrNull()?.let { platformIndex.remove(it) }
+        platformIndex.put(id, PlatformRef(platform, sourceId))
+    }
+
+    // ---- 跨线程集合更新 ----
+    /**
+     * [downloadedSongKeys]、[likedIds]、[heartRecommendedIds] 会被 IO 协程（扫描、下载、
+     * 红心同步、心动补歌）与主线程同时读改写。Compose 的 mutableStateOf 不提供原子
+     * 读改写，`x = x + y` 在两个线程并发时会丢更新（后写的覆盖先写的）。所以统一走
+     * 这里的加锁增量操作，调用方不要再直接给这几个字段赋值。
+     */
+    private val setWriteLock = Any()
+
+    fun addDownloadedKeys(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        platformSynchronized(setWriteLock) { downloadedSongKeys = downloadedSongKeys + keys }
+    }
+
+    fun addDownloadedKey(key: String) = addDownloadedKeys(listOf(key))
+
+    fun removeDownloadedKey(key: String) {
+        platformSynchronized(setWriteLock) { downloadedSongKeys = downloadedSongKeys - key }
+    }
+
+    fun addLikedIds(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        platformSynchronized(setWriteLock) { likedIds = likedIds + ids }
+    }
+
+    fun setLiked(id: Long, like: Boolean) {
+        platformSynchronized(setWriteLock) {
+            likedIds = if (like) likedIds + id else likedIds - id
         }
-        platformIndex[id] = PlatformRef(platform, sourceId)
+    }
+
+    fun addHeartRecommended(id: Long) {
+        platformSynchronized(setWriteLock) { heartRecommendedIds = heartRecommendedIds + id }
+    }
+
+    fun clearHeartRecommended() {
+        platformSynchronized(setWriteLock) { heartRecommendedIds = emptySet() }
     }
 
     private companion object {
         const val PLATFORM_INDEX_MAX = 2000
+        const val SONG_CACHE_MAX = 300
     }
     var serverUrl by mutableStateOf("http://127.0.0.1:3000")
+    /** Token for a non-loopback self-hosted proxy (server env ASMUSIC_TOKEN). */
+    var proxyToken by mutableStateOf("")
     /** true = connect to music.163.com directly; false = use a self-hosted proxy. */
     var directMode by mutableStateOf(true)
     var scripts by mutableStateOf<List<ScriptInfo>>(emptyList())
@@ -187,6 +224,13 @@ class MusicState {
     var amllMaskProfanity by mutableStateOf(true)
     var posterConfig by mutableStateOf(PosterConfig())
     var amllStaticBg by mutableStateOf(false)
+    /** 「减少动态效果」应用内开关：沉浸式歌词固定静态背景、关闭卡片流光。 */
+    var reduceMotion by mutableStateOf(false)
+    /** 系统级「移除动画」（动画时长缩放为 0）是否生效，由启动时的系统设置写入。 */
+    var systemAnimationsOff by mutableStateOf(false)
+    /** 最终是否减少动态效果：应用开关或系统设置任一开启。 */
+    val motionReduced: Boolean
+        get() = MotionPolicy.reduceMotion(reduceMotion, systemAnimationsOff)
     /** 心动模式进行中（仅本次会话，不持久化）。 */
     /** 仅用于性能日志的当前页面名。 */
     var debugPage by mutableStateOf("")
@@ -202,7 +246,7 @@ class MusicState {
     var qqLyricEnabled by mutableStateOf(true)
     var lyricSynthWords by mutableStateOf(true)
     var lyricKeepSung by mutableStateOf(true)
-    var keepAmllWarm by mutableStateOf(true)
+    var keepAmllWarm by mutableStateOf(false)
     var prefetchNext by mutableStateOf(true)
     var waitForCache by mutableStateOf(true)
     var amllResumeDelay by mutableStateOf(1.5f)
@@ -226,7 +270,7 @@ class MusicState {
 
 /**
  * Single seam between pure-Compose UI (commonMain) and Android-only capabilities
- * (network, ExoPlayer, Rhino, SharedPreferences, QR login).
+ * (network, ExoPlayer, script storage, SharedPreferences, QR login).
  *
  * Every method has a local-fixture default so the UI is fully usable offline;
  * the Android module overrides them with real Netease Cloud Music calls.
@@ -238,7 +282,7 @@ interface MusicBridge {
     val appVersion: String get() = ""
 
     // ---- catalogue ----
-    suspend fun search(q: String): SearchResults = Fixtures.search(q)
+    suspend fun search(q: String): SearchResults = SearchResults()
 
     /**
      * 聚合搜索（M3/T8）：并发请求多个平台并合并去重。
@@ -283,14 +327,26 @@ interface MusicBridge {
 
     suspend fun searchMulti(query: String, platforms: List<MusicPlatform> = emptyList()): SearchResults =
         search(query)
-    suspend fun newReleases(): List<Playlist> = Fixtures.newReleases
+    suspend fun newReleases(): List<Playlist> = emptyList()
     /** 最新专辑，用于新歌页顶部大卡。 */
     suspend fun newAlbums(): List<Playlist> = emptyList()
+
+    /** 首页热门推荐歌单（公开推荐，不要求登录）。 */
+    suspend fun hotPlaylists(): List<Playlist> = emptyList()
+
+    /** 发现页分类歌单广场，按分类与偏移分页。 */
+    suspend fun playlistSquare(
+        category: String,
+        offset: Int,
+        limit: Int = 20,
+    ): List<Playlist> = emptyList()
     /** Netease "all charts" list (排行榜). */
     suspend fun toplists(): List<Playlist> = emptyList()
-    suspend fun dailySongs(): List<Song> = Fixtures.dailySongs
-    suspend fun personalPlaylists(): List<Playlist> = Fixtures.personalPlaylists
-    suspend fun playlistSongs(id: Long): List<Song> = Fixtures.playlistSongs(id)
+    suspend fun dailySongs(): List<Song> = emptyList()
+    suspend fun personalPlaylists(): List<Playlist> = emptyList()
+    suspend fun playlistSongs(id: Long): List<Song> = emptyList()
+    /** 与 [playlistSongs] 相同，但保留加载失败信息，供歌单页和收藏抽屉区分“空歌单”与“请求失败”。 */
+    suspend fun playlistSongsResult(id: Long): MusicLoadResult<List<Song>> = MusicLoadResult(playlistSongs(id))
     /** Songs of an album (used by new-release slides, which carry album ids). */
     suspend fun albumSongs(id: Long): List<Song>? = null
     /** Netease artist top songs (artist page). */
@@ -298,18 +354,65 @@ interface MusicBridge {
     suspend fun artistInfo(id: Long): ArtistInfo? = null
     /** Album blurb from Netease, shown on the album page. */
     suspend fun albumDescription(id: Long): String? = null
-    suspend fun todayCards(): List<Playlist> = Fixtures.todayCards(state.todayKinds)
-    suspend fun songDetail(id: Long): Song? = Fixtures.song(id)
-    suspend fun lyric(id: Long): List<LyricLine> = Fixtures.lyric(id)
+    suspend fun todayCards(): List<Playlist> = emptyList()
+    suspend fun songDetail(id: Long): Song? = null
+    /** 与 [songDetail] 相同，但会返回可区分的错误类型供详情页展示。 */
+    suspend fun songDetailResult(id: Long): MusicLoadResult<Song?> = MusicLoadResult(songDetail(id))
+    suspend fun lyric(id: Long): List<LyricLine> = emptyList()
+    /** 与 [lyric] 相同，但区分“暂无歌词”和请求失败（网络 / 登录失效 / 风控）。 */
+    suspend fun lyricResult(id: Long): MusicLoadResult<List<LyricLine>> = MusicLoadResult(lyric(id))
     suspend fun comments(id: Long): List<CommentItem> = emptyList()
     /** All comments (up to 100) for the “查看全部评论” sheet. */
     suspend fun allComments(id: Long): List<CommentItem> = comments(id)
+
+    /** Paginated song comments with total and hot list. */
+    suspend fun commentPage(
+        id: Long,
+        offset: Int,
+        limit: Int = 20,
+    ): CommentPage? = null
+
+    /** Floor replies of a parent comment. */
+    suspend fun commentReplies(
+        id: Long,
+        parentId: Long,
+        offset: Int = 0,
+        limit: Int = 20,
+    ): CommentPage? = null
+
+    /** Like or unlike a comment; needs Netease login. */
+    suspend fun likeComment(
+        id: Long,
+        commentId: Long,
+        like: Boolean,
+    ): Boolean = false
+
+    /** Publish a song comment or reply; needs Netease login. */
+    suspend fun postComment(
+        id: Long,
+        content: String,
+        replyToId: Long? = null,
+    ): CommentActionResult = CommentActionResult(ok = false, message = "当前版本暂不支持发表评论")
+
+    /** Delete one of the signed-in user's comments. */
+    suspend fun deleteComment(
+        id: Long,
+        commentId: Long,
+    ): CommentActionResult = CommentActionResult(ok = false, message = "当前版本暂不支持删除评论")
     /** Qualities Netease offers for this song and whether the account can play them. */
     suspend fun songQualities(id: Long): List<SongQuality> = emptyList()
     /** Netease-side like (红心) and comment counts of a song. */
     suspend fun songSocial(id: Long): SongSocial? = null
-    suspend fun stats(): PlayStats = Fixtures.stats
-    suspend fun profile(): UserProfile? = if (state.loggedIn) Fixtures.profile else null
+    suspend fun stats(): PlayStats = PlayStats(
+        totalPlays = 0,
+        todayMinutes = 0,
+        weekMinutes = 0,
+        streakDays = 0,
+        topSongs = emptyList(),
+        topArtists = emptyList(),
+        hourly = List(24) { 0 }
+    )
+    suspend fun profile(): UserProfile? = null
 
     // ---- 多平台账号 / 平台索引（M1/T1、T15） ----
     /** 写入或更新某个平台的账号，并同步旧的单账号投影。 */
@@ -331,7 +434,17 @@ interface MusicBridge {
         state.cacheSong(song)
         // 变体也要能被详情页反查到（切换平台后仍能取到封面/时长）。
         song.variants.forEach { state.cacheSong(it) }
+        onSongRemembered(song)
     }
+
+    /**
+     * 平台端扩展点：歌曲刚进入 [MusicState.songCache] 之后调用。
+     *
+     * 平台端需要“记住歌曲时顺便做点别的”（例如把非网易云 id 落盘）时应覆盖这个方法，
+     * **不要**覆盖 [rememberSong]：Android 侧曾覆盖它却没调用 super，
+     * 导致 `songCache` 永远为空、详情页按 id 反查全部失配。
+     */
+    fun onSongRemembered(song: Song) {}
 
     /** 合成 id 对应的平台；未知返回 null（按网易云处理，保持旧行为）。 */
     fun platformOf(songId: Long): MusicPlatform? = state.platformIndex[songId]?.platform
@@ -458,6 +571,8 @@ interface MusicBridge {
     fun previous() {}
     /** Jump to a song inside the current queue (play-queue sheet). */
     fun playQueueIndex(index: Int) {}
+    /** Move a song inside the current queue (drag handle / TalkBack custom actions). */
+    fun moveQueueItem(from: Int, to: Int) {}
     fun setPlayMode(mode: PlayMode) { state.playMode = mode }
     /** Re-resolve the current stream at [level] (null = follow the network setting). */
     fun setPlaybackQuality(level: String?) { state.qualityOverride = level }
@@ -491,6 +606,7 @@ interface MusicBridge {
 
     // ---- settings / plugins ----
     fun setServerUrl(url: String) { state.serverUrl = url }
+    fun setProxyToken(token: String) { state.proxyToken = token }
     fun setDirectMode(enabled: Boolean) { state.directMode = enabled }
     fun setTodayKinds(kinds: List<PlaylistKind>) { state.todayKinds = kinds }
     fun setCapsuleOnLeft(onLeft: Boolean) { state.capsuleOnLeft = onLeft }
@@ -525,8 +641,8 @@ interface MusicBridge {
     fun setAmllFontWeight(value: Float) { state.amllFontWeight = value.coerceIn(300f, 900f) }
     // 索引与 SystemFontLabels / FontAvailability 的 FAMILY_NAMES 一一对应（共 8 项：
     // 默认 / 细体 / 紧缩 / 中黑 / 衬线 / 等宽 / 手写 / 圆润）。
-    // 这里曾把上限写成 4，导致后三项被静默截断到「衬线」而永远选不中。
-    fun setAmllFontFamily(value: Int) { state.amllFontFamily = value.coerceIn(0, 7) }
+    // 统一使用 AmllFontFamilyPolicy，避免状态层与持久化层上限不一致。
+    fun setAmllFontFamily(value: Int) { state.amllFontFamily = AmllFontFamilyPolicy.clamp(value) }
     fun setAmllTtmlEnabled(value: Boolean) { state.amllTtmlEnabled = value }
     fun setAmllTtmlSource(value: String) {
         state.amllTtmlSource = value.ifBlank { "https://amlldb.bikonoo.com/%p/%s.ttml" }
@@ -535,6 +651,7 @@ interface MusicBridge {
     fun setAmllMaskProfanity(value: Boolean) { state.amllMaskProfanity = value }
     fun setPosterConfig(value: PosterConfig) { state.posterConfig = value }
     fun setAmllStaticBg(value: Boolean) { state.amllStaticBg = value }
+    fun setReduceMotion(enabled: Boolean) { state.reduceMotion = enabled }
     fun setHeartMode(value: Boolean) { state.heartMode = value }
 
     /** 红心：写入网易云「我喜欢的音乐」。 */
@@ -545,9 +662,6 @@ interface MusicBridge {
 
     /** 进入心动模式；[fromHome] 表示从首页卡片进入（无关闭概念）。 */
     fun enterHeartMode(fromHome: Boolean) {}
-
-    /** 队列面板打开时刷新心动流内容。 */
-    fun refreshHeartQueue() {}
 
     /** 退出心动模式并回到进入前的队列位置（首页卡片进入时不提供该操作）。 */
     fun exitHeartMode() {}
@@ -565,7 +679,7 @@ interface MusicBridge {
     fun setAmllResumeDelay(value: Float) { state.amllResumeDelay = value.coerceIn(0f, 10f) }
     fun setTranslationFont(value: Float) { state.translationFont = value.coerceIn(10f, 24f) }
     fun importScript(name: String, content: String): ScriptInfo? = null
-    suspend fun importScriptFromUrl(url: String, catalogId: String = ""): ScriptInfo? = null
+    suspend fun importScriptFromUrl(url: String, catalogId: String = "", expectedSha256: String = ""): ScriptInfo? = null
     suspend fun songStorageInfo(songId: Long): SongStorageInfo = SongStorageInfo()
     fun setScriptEnabled(id: String, enabled: Boolean) {}
     fun removeScript(id: String) {}
@@ -600,11 +714,42 @@ enum class DetailTopStyle(val label: String) {
 
 object MusicServices {
     val state = MusicState()
-    var bridge: MusicBridge = object : MusicBridge {}
+
+    private val lock = Any()
+    private val noOpBridge: MusicBridge = object : MusicBridge {}
+
+    @Volatile
+    private var bridgeRef: MusicBridge = noOpBridge
+
+    /**
+     * 全局桥接实现。只通过 [installBridge] / [resetBridge] 替换：进程里创建与释放
+     * 桥接分别在 PlaybackService 和后台线程发生，直接暴露可变 var 时读取方可能看到
+     * 过期的空实现或写入竞态；这里是 @Volatile + 加锁写入，读者立即看到最新实例。
+     */
+    val bridge: MusicBridge
+        get() = bridgeRef
+
+    /** 发布已初始化完成的桥接实例；不要在初始化中途调用，避免读者拿到半成品。 */
+    fun installBridge(bridge: MusicBridge) {
+        platformSynchronized(lock) { bridgeRef = bridge }
+    }
+
+    /** 释放时回退到空实现；已经持有旧引用的调用方不受影响。 */
+    fun resetBridge() {
+        platformSynchronized(lock) { bridgeRef = noOpBridge }
+    }
 
     /**
      * 由平台端注入：抓一张当前窗口快照，用于播放器形变期间冻结玻璃背景。
      * 其他平台保持 null，形变回退到实时玻璃。
      */
+    @Volatile
     var captureWindowSnapshot: ((onDone: (androidx.compose.ui.graphics.ImageBitmap?) -> Unit) -> Unit)? = null
+        private set
+
+    fun installWindowSnapshot(
+        capture: ((onDone: (androidx.compose.ui.graphics.ImageBitmap?) -> Unit) -> Unit)?
+    ) {
+        platformSynchronized(lock) { captureWindowSnapshot = capture }
+    }
 }

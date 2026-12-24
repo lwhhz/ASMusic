@@ -58,6 +58,15 @@ fun Txt(
 fun Modifier.tap(onClick: () -> Unit): Modifier =
     clickable(interactionSource = null, indication = null, onClick = onClick)
 
+/** 带无障碍朗读文案的点击：对外仍是按钮语义，TalkBack 聚焦时播报 [label]。 */
+fun Modifier.tap(onClick: () -> Unit, label: String?): Modifier =
+    if (label == null) {
+        tap(onClick)
+    } else {
+        semantics { contentDescription = label }
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+    }
+
 // ---------------------------------------------------------------------------
 // Headers
 // ---------------------------------------------------------------------------

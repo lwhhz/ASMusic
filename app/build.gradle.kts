@@ -1,4 +1,3 @@
-import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -6,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.jetbrains.compose)
+    alias(libs.plugins.ktlint)
 }
 
 kotlin {
@@ -22,26 +22,9 @@ kotlin {
 
     applyDefaultHierarchyTemplate()
 
-    jvm("desktop")
-
-    js {
-        browser()
-    }
-    wasmJs {
-        browser()
-    }
-
-    listOf(
-        macosArm64(),
-        iosArm64("iosArm64"),
-        iosSimulatorArm64("iosSimulatorArm64")
-    ).forEach { iosTarget ->
-        iosTarget.binaries.framework {
-            baseName = "shared"
-            isStatic = true
-        }
-    }
-
+    // 本仓库只发布 Android 应用：仅保留 Android 目标，避免每次构建配置
+    // desktop/iOS/wasm target，缩短配置与 IDE 同步时间。原多平台源码目录
+    // （skikoMain/desktopMain/iosMain）保留在仓库中但不再参与构建。
     sourceSets {
         val commonMain = getByName("commonMain") {
             dependencies {
@@ -60,40 +43,8 @@ kotlin {
         val androidMain = getByName("androidMain") {
             dependencies {
                 implementation(libs.androidx.activity.compose)
+                implementation("androidx.webkit:webkit:1.12.1")
             }
-        }
-
-        val skikoMain = create("skikoMain") {
-            dependsOn(commonMain)
-        }
-
-        val desktopMain = getByName("desktopMain") {
-            dependsOn(skikoMain)
-            dependencies {
-                implementation(compose.desktop.currentOs)
-            }
-        }
-
-        val macosArm64Main = getByName("macosArm64Main") {
-            dependsOn(skikoMain)
-        }
-
-        val iosMain = getByName("iosMain") {
-            dependsOn(skikoMain)
-        }
-
-        val iosArm64Main = getByName("iosArm64Main") {
-        }
-
-        val iosSimulatorArm64Main = getByName("iosSimulatorArm64Main") {
-        }
-
-        val jsMain = getByName("jsMain") {
-            dependsOn(skikoMain)
-        }
-
-        val wasmJsMain = getByName("wasmJsMain") {
-            dependsOn(skikoMain)
         }
     }
 
@@ -104,14 +55,8 @@ kotlin {
     }
 }
 
-compose.desktop {
-    application {
-        mainClass = "com.kyant.backdrop.catalog.MainKt"
-
-        nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "com.kyant.backdrop.catalog"
-            packageVersion = "1.0.0"
-        }
-    }
+ktlint {
+    version.set("1.8.0")
+    android.set(true)
+    baseline.set(file("ktlint-baseline.xml"))
 }

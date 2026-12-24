@@ -6,7 +6,8 @@
  *
  *   sourceInfo()            -> { name, version, description }
  *   resolve(songJson)       -> playable URL string, or "" to fall back
- *                              to Netease /song/url/v1
+ *                              to the official Netease stream endpoint
+ *                              (Netease songs only)
  *
  * songJson is a JSON string with: { id, name, artist, album, duration }
  *
@@ -25,7 +26,8 @@ function sourceInfo() {
 function resolve(songJson) {
   var song = JSON.parse(songJson);
   // Public domain-free test stream (SoundHelix). Replace with your own source.
-  // Returning "" makes the app fall back to the Netease /song/url/v1 result.
+  // Returning "" makes the app try the other JS sources first, then fall back
+  // to the official Netease player/url endpoint for Netease songs.
   if (!song || !song.id) return "";
   return "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3";
 }

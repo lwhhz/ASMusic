@@ -25,18 +25,13 @@
 -keepattributes *Annotation*,InnerClasses,EnclosingMethod,Signature,Exceptions,SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# Rhino evaluates user JS through reflection; every runtime class must survive.
--keep class org.mozilla.javascript.** { *; }
--dontwarn org.mozilla.javascript.**
--keep class com.kyant.backdrop.catalog.ScriptEngine { *; }
-
 # Enum names are read back from SharedPreferences via valueOf().
 -keepclassmembers enum com.kyant.backdrop.catalog.appstore.music.** {
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
 
-# Optional OkHttp / Rhino platform classes that are absent on Android.
+# Optional OkHttp platform classes that are absent on Android.
 -dontwarn javax.annotation.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**

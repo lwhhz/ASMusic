@@ -3,11 +3,14 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 android {
     namespace = "com.kyant.backdrop.catalog"
     compileSdk = 37
+    compileSdkMinor = 1
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
@@ -18,6 +21,29 @@ android {
         versionName = "1.4.0-pre.3"
         androidResources.localeFilters += arrayOf("en")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Node 运行时 libnode/libnode_exec 仅提供 arm64-v8a（jniLibs 下只有这一个 ABI），
+        // 这里显式声明过滤条件，避免依赖库引入其他 ABI 的 .so 让安装包看起来"支持全架构"。
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    flavorDimensions += "ui"
+    productFlavors {
+        create("classic") {
+            dimension = "ui"
+        }
+        create("expressive") {
+            dimension = "ui"
+            minSdk = 24
+            applicationIdSuffix = ".expressive"
+            versionNameSuffix = "-expressive"
+        }
+    }
+
+    testOptions {
+        // JVM 单测运行纯逻辑时允许 android.jar 桩方法（如 Log.w）返回默认值。
+        unitTests.isReturnDefaultValues = true
     }
 
     // Signing material is NOT part of the repository: put the keystore in
@@ -25,10 +51,11 @@ android {
     // (also gitignored) or in the matching environment variables.
     signingConfigs {
         create("release") {
-            val localProps = Properties().apply {
-                val file = rootProject.file("local.properties")
-                if (file.exists()) file.inputStream().use { load(it) }
-            }
+            val localProps =
+                Properties().apply {
+                    val file = rootProject.file("local.properties")
+                    if (file.exists()) file.inputStream().use { load(it) }
+                }
             val store = rootProject.file("keys/appstore-release.jks")
             if (store.exists()) {
                 storeFile = store
@@ -44,14 +71,16 @@ android {
 
     buildTypes {
         release {
-            // Rhino is protected by explicit keep rules in proguard-rules.pro; R8
-            // removes the unused App Store demo/catalog and shrinks resources.
+            // R8 removes unused App Store demo/catalog code and shrinks resources.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (rootProject.file("keys/appstore-release.jks").exists()) {
-                signingConfigs.getByName("release")
-            } else null
+            signingConfig =
+                if (rootProject.file("keys/appstore-release.jks").exists()) {
+                    signingConfigs.getByName("release")
+                } else {
+                    null
+                }
             vcsInfo.include = false
         }
     }
@@ -61,13 +90,14 @@ android {
     }
     packaging {
         resources {
-            excludes += arrayOf(
-                "DebugProbesKt.bin",
-                "kotlin-tooling-metadata.json",
-                "kotlin/**",
-                "META-INF/*.version",
-                "META-INF/**/LICENSE.txt"
-            )
+            excludes +=
+                arrayOf(
+                    "DebugProbesKt.bin",
+                    "kotlin-tooling-metadata.json",
+                    "kotlin/**",
+                    "META-INF/*.version",
+                    "META-INF/**/LICENSE.txt",
+                )
         }
         dex {
             useLegacyPackaging = true
@@ -85,11 +115,19 @@ android {
         includeInBundle = false
     }
     lint {
-        checkReleaseBuilds = false
+        // release 构建也跑 lint；存量告警记录在基线里，新增问题会直接让构建失败。
+        checkReleaseBuilds = true
+        baseline = file("lint-baseline.xml")
     }
 }
 
 dependencies {
+    // JVM 单元测试层：纯逻辑（解析、队列状态机、缓存与限流策略）在本地 JVM 上跑，
+    // 不需要真机/模拟器；需要 Android 框架的用例仍留在 androidTest。
+    testImplementation("junit:junit:4.13.2")
+    // android.jar 里的 org.json 在 JVM 单测中是空桩；补一份真实实现。
+    testImplementation(libs.json)
+
     // 阶段 4 回归用的黑盒 UI 测试（Apache-2.0，AndroidX）。选 UiAutomator 而不是
     // compose ui-test：本项目是 Compose Multiplatform，版本对齐成本高，且回归场景
     // 本来就是"像用户一样点按"，黑盒更贴近真机验证。
@@ -100,18 +138,28 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
+    // WebViewAssetLoader (local https origin) + addWebMessageListener for AMLL lyrics
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation(project(":app"))
 
     // Netease API proxy client + QR/Cookie login
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Local QR encoding for direct logins (no server-side qrcode module needed)
     implementation("com.google.zxing:core:3.5.3")
     // Real audio playback (media3-common comes transitively via exoplayer)
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-datasource:1.5.1")
-    implementation("androidx.media3:media3-database:1.5.1")
-    implementation("androidx.media3:media3-session:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
-    // Importable JS music-source plugins
-    implementation("org.mozilla:rhino:1.7.15")
+    implementation("androidx.media3:media3-exoplayer:1.10.2")
+    implementation("androidx.media3:media3-datasource:1.10.2")
+    implementation("androidx.media3:media3-database:1.10.2")
+    implementation("androidx.media3:media3-session:1.10.2")
+    implementation("androidx.media3:media3-ui:1.10.2")
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":baselineprofile"))
+    "expressiveImplementation"(project(":expressive-ui"))
+}
+
+ktlint {
+    version.set("1.8.0")
+    android.set(true)
+    baseline.set(file("ktlint-baseline.xml"))
 }

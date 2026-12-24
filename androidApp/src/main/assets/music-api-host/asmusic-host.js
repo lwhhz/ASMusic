@@ -10,10 +10,20 @@
 // 上游：Rain120/qq-music-api (MIT)。本文件由 ASMusic 维护。
 const Koa = require('koa');
 const bodyParser = require('koa-bodyparser');
+const crypto = require('crypto');
 const router = require('./routers/router');
 const cookie = require('./util/cookie');
 const userInfo = require('./config/user-info');
 require('./util/colors');
+
+const AUTH_TOKEN = typeof process.env.ASMUSIC_TOKEN === 'string' ? process.env.ASMUSIC_TOKEN : '';
+
+function tokenMatches(supplied) {
+  if (!AUTH_TOKEN || typeof supplied !== 'string') return false;
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(AUTH_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 global.userInfo = Object.assign({}, userInfo);
 
@@ -51,6 +61,15 @@ async function asmusicProfile() {
 
 module.exports.start = function start(port, host) {
   const app = new Koa();
+  app.use(async function asmusicAuth(ctx, next) {
+    if (!tokenMatches(ctx.get('x-asmusic-token'))) {
+      ctx.type = 'application/json; charset=utf-8';
+      ctx.status = 401;
+      ctx.body = JSON.stringify({ ok: false, error: 'unauthorized' });
+      return;
+    }
+    await next();
+  });
   app.use(bodyParser());
   app.use(cookie());
   // ASMusic 自己的资料接口（非上游路由）：给账号页提供昵称与头像。
@@ -58,16 +77,23 @@ module.exports.start = function start(port, host) {
   // 客户端每次启动把 SharedPreferences 里的 cookie 推回来，登录态与资料就不会丢。
   app.use(async function asmusicRestoreRoute(ctx, next) {
     if (ctx.path === '/asmusic/restore') {
-      const cookie = ctx.query ? ctx.query.cookie : '';
       ctx.type = 'application/json; charset=utf-8';
-      if (!cookie) {
+      if (ctx.method !== 'POST') {
+        ctx.status = 405;
+        ctx.set('Allow', 'POST');
+        ctx.body = JSON.stringify({ ok: false, error: 'method not allowed' });
+        return;
+      }
+      const body = ctx.request.body && typeof ctx.request.body === 'object' ? ctx.request.body : {};
+      const restored = typeof body.cookie === 'string' ? body.cookie : '';
+      if (!restored) {
         ctx.status = 400;
         ctx.body = JSON.stringify({ ok: false, error: 'cookie required' });
         return;
       }
       try {
         const info = require('./config/user-info');
-        global.userInfo = Object.assign({}, info.refreshData(cookie));
+        global.userInfo = Object.assign({}, info.refreshData(restored));
         ctx.body = JSON.stringify({ ok: true, uin: global.userInfo.uin || '' });
       } catch (err) {
         ctx.status = 500;

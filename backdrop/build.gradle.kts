@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.jetbrains.compose)
+    alias(libs.plugins.ktlint)
 }
 
 kotlin {
@@ -20,19 +21,7 @@ kotlin {
 
     applyDefaultHierarchyTemplate()
 
-    jvm("desktop")
-
-    js {
-        browser()
-    }
-    wasmJs {
-        browser()
-    }
-
-    macosArm64()
-    iosArm64("iosArm64")
-    iosSimulatorArm64("iosSimulatorArm64")
-
+    // 仅保留 Android 目标；原 skikoMain 多平台实现保留在仓库中但不再参与构建。
     sourceSets {
         val commonMain = getByName("commonMain") {
             dependencies {
@@ -43,39 +32,15 @@ kotlin {
                 implementation("org.jetbrains:annotations:26.1.0")
             }
         }
-
-        val skikoMain = create("skikoMain") {
-            dependsOn(commonMain)
-        }
-
-        val desktopMain = getByName("desktopMain") {
-            dependsOn(skikoMain)
-        }
-
-        val macosArm64Main = getByName("macosArm64Main") {
-            dependsOn(skikoMain)
-        }
-
-        val iosMain = getByName("iosMain") {
-            dependsOn(skikoMain)
-        }
-
-        val iosArm64Main = getByName("iosArm64Main") {
-        }
-
-        val iosSimulatorArm64Main = getByName("iosSimulatorArm64Main") {
-        }
-
-        val jsMain = getByName("jsMain") {
-            dependsOn(skikoMain)
-        }
-
-        val wasmJsMain = getByName("wasmJsMain") {
-            dependsOn(skikoMain)
-        }
     }
 }
 
 // The catalog app consumes this module as a local :backdrop project dependency.
 // Maven Central publishing was removed from this fork; upstream coordinates:
 // io.github.kyant0:backdrop:2.0.1 (Apache-2.0, https://github.com/Kyant0/AndroidLiquidGlass)
+
+ktlint {
+    version.set("1.8.0")
+    android.set(true)
+    baseline.set(file("ktlint-baseline.xml"))
+}

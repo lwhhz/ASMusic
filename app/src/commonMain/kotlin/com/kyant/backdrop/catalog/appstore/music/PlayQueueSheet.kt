@@ -1,6 +1,5 @@
 package com.kyant.backdrop.catalog.appstore.music
 
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,9 +48,6 @@ fun PlayQueueSheet(visible: Boolean, onDismiss: () -> Unit) {
         animationSpec = spring(dampingRatio = AS.SheetDamping, stiffness = AS.SheetStiffness)
     )
     if (progress < .001f) return
-    LaunchedEffect(visible) {
-        if (visible) bridge.refreshHeartQueue()
-    }
 
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -88,7 +85,9 @@ fun PlayQueueSheet(visible: Boolean, onDismiss: () -> Unit) {
                     Txt("从歌单里选一首歌，播放列表会显示在这里", AS.subtitle())
                 }
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
+                val queueKeys = state.playQueue.map { it.id.toString() }
+                val listState = rememberLazyListState()
+                LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     itemsIndexed(state.playQueue, key = { _, song -> song.id }) { index, song ->
                         val current = index == state.queueIndex &&
                             state.currentSong?.id == song.id
@@ -140,6 +139,25 @@ fun PlayQueueSheet(visible: Boolean, onDismiss: () -> Unit) {
                                     "${index + 1}",
                                     AS.caption().copy(fontSize = 11.sp, color = AS.Text3)
                                 )
+                            }
+                            Spacer(Modifier.width(2.dp))
+                            PlaylistOrderHandle(
+                                itemKey = song.id.toString(),
+                                label = song.name,
+                                order = queueKeys,
+                                rowHeight = 56
+                            ) { newOrder ->
+                                val current = state.playQueue
+                                val from = current.indexOfFirst { it.id == song.id }
+                                val to = newOrder.indexOf(song.id.toString())
+                                if (from >= 0 && to >= 0) {
+                                    // 带 key 的 LazyColumn 重排后会锚定被拖动项，导致上面的歌滚出视口；
+                                    // 记录并恢复当前视口位置，列表就按新顺序原地刷新。
+                                    val topIndex = listState.firstVisibleItemIndex
+                                    val topOffset = listState.firstVisibleItemScrollOffset
+                                    bridge.moveQueueItem(from, to)
+                                    listState.requestScrollToItem(topIndex, topOffset)
+                                }
                             }
                         }
                     }

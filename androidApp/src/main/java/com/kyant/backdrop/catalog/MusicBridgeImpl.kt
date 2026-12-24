@@ -1,81 +1,103 @@
 package com.kyant.backdrop.catalog
 
-import com.kyant.backdrop.catalog.appstore.music.PosterRatio
-import com.kyant.backdrop.catalog.appstore.music.PosterBg
-import com.kyant.backdrop.catalog.appstore.music.PosterConfig
-import com.kyant.backdrop.catalog.appstore.music.KugouKrc
-import com.kyant.backdrop.catalog.appstore.music.ArtistInfo
 import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
-import java.io.File
-import java.io.FileOutputStream
-import java.util.concurrent.TimeUnit
+import androidx.media3.common.MediaItem
+import com.kyant.backdrop.catalog.appstore.music.AmllFontFamilyPolicy
+import com.kyant.backdrop.catalog.appstore.music.ArtistInfo
 import com.kyant.backdrop.catalog.appstore.music.AudioQuality
 import com.kyant.backdrop.catalog.appstore.music.AvatarSource
+import com.kyant.backdrop.catalog.appstore.music.BoundedCache
 import com.kyant.backdrop.catalog.appstore.music.CacheInfo
 import com.kyant.backdrop.catalog.appstore.music.CacheScope
-import com.kyant.backdrop.catalog.appstore.music.CommentItem
-import com.kyant.backdrop.catalog.appstore.music.DetailTopStyle
-import com.kyant.backdrop.catalog.appstore.music.Fixtures
 import com.kyant.backdrop.catalog.appstore.music.CollectKind
 import com.kyant.backdrop.catalog.appstore.music.CollectOutcome
+import com.kyant.backdrop.catalog.appstore.music.CollectOutcomePolicy
 import com.kyant.backdrop.catalog.appstore.music.CollectRow
+import com.kyant.backdrop.catalog.appstore.music.CommentActionResult
+import com.kyant.backdrop.catalog.appstore.music.CommentItem
+import com.kyant.backdrop.catalog.appstore.music.CommentPage
+import com.kyant.backdrop.catalog.appstore.music.DetailTopStyle
+import com.kyant.backdrop.catalog.appstore.music.Fixtures
 import com.kyant.backdrop.catalog.appstore.music.LocalPlaylist
-import com.kyant.backdrop.catalog.appstore.music.platformKey
 import com.kyant.backdrop.catalog.appstore.music.LyricLine
+import com.kyant.backdrop.catalog.appstore.music.MotionPolicy
 import com.kyant.backdrop.catalog.appstore.music.MusicBridge
+import com.kyant.backdrop.catalog.appstore.music.MusicLoadError
+import com.kyant.backdrop.catalog.appstore.music.MusicLoadErrorKind
+import com.kyant.backdrop.catalog.appstore.music.MusicLoadResult
 import com.kyant.backdrop.catalog.appstore.music.MusicPlatform
+import com.kyant.backdrop.catalog.appstore.music.MusicServices
+import com.kyant.backdrop.catalog.appstore.music.PlatformAccount
 import com.kyant.backdrop.catalog.appstore.music.PlatformAlbum
 import com.kyant.backdrop.catalog.appstore.music.PlatformArtist
-import com.kyant.backdrop.catalog.appstore.music.PlatformAccount
 import com.kyant.backdrop.catalog.appstore.music.PlatformLoginChannel
-import com.kyant.backdrop.catalog.appstore.music.QrLoginStatus
-import com.kyant.backdrop.catalog.appstore.music.MusicServices
-import com.kyant.backdrop.catalog.appstore.music.PlayStats
 import com.kyant.backdrop.catalog.appstore.music.PlayMode
+import com.kyant.backdrop.catalog.appstore.music.PlayStats
+import com.kyant.backdrop.catalog.appstore.music.PlaybackPersistencePolicy
+import com.kyant.backdrop.catalog.appstore.music.PlaybackQualitySwitchGate
+import com.kyant.backdrop.catalog.appstore.music.PlaybackQueueController
 import com.kyant.backdrop.catalog.appstore.music.Playlist
 import com.kyant.backdrop.catalog.appstore.music.PlaylistKind
+import com.kyant.backdrop.catalog.appstore.music.PosterConfig
+import com.kyant.backdrop.catalog.appstore.music.QrLoginStatus
 import com.kyant.backdrop.catalog.appstore.music.QrStatus
+import com.kyant.backdrop.catalog.appstore.music.RemoteLimits
 import com.kyant.backdrop.catalog.appstore.music.ScriptInfo
+import com.kyant.backdrop.catalog.appstore.music.SearchPlatformError
+import com.kyant.backdrop.catalog.appstore.music.SearchResults
 import com.kyant.backdrop.catalog.appstore.music.SelfCheckItem
 import com.kyant.backdrop.catalog.appstore.music.SelfCheckLevel
-import com.kyant.backdrop.catalog.appstore.music.SearchResults
 import com.kyant.backdrop.catalog.appstore.music.Song
 import com.kyant.backdrop.catalog.appstore.music.SongQuality
-import com.kyant.backdrop.catalog.appstore.music.SongStorageInfo
-import com.kyant.backdrop.catalog.appstore.music.snapUiScale
 import com.kyant.backdrop.catalog.appstore.music.SongSocial
+import com.kyant.backdrop.catalog.appstore.music.SongStorageInfo
+import com.kyant.backdrop.catalog.appstore.music.TodayCardsPolicy
 import com.kyant.backdrop.catalog.appstore.music.UserProfile
+import com.kyant.backdrop.catalog.appstore.music.platformKey
+import com.kyant.backdrop.catalog.appstore.music.snapUiScale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
-/** Android implementation: Netease API + ExoPlayer + Rhino scripts + SharedPreferences. */
+/** Android implementation: Netease API + ExoPlayer + Node scripts + SharedPreferences. */
+private const val CANDIDATE_PROBE_BUDGET_MS = 5_000L
+
 class MusicBridgeImpl(
     private val appContext: Context,
     private val config: AppConfig,
@@ -83,9 +105,8 @@ class MusicBridgeImpl(
     private val direct: NeteaseDirect,
     private val cache: MusicCache,
     private val player: MusicPlayer,
-    private val openPicker: () -> Unit
+    private val openPicker: () -> Unit,
 ) : MusicBridge {
-
     /** 版本号来自构建产物，避免设置页硬编码字符串与实际版本不一致。 */
     override val appVersion: String get() = BuildConfig.VERSION_NAME
 
@@ -95,139 +116,217 @@ class MusicBridgeImpl(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val st get() = MusicServices.state
-    private val sharedMusic = SharedMusic(appContext)
-    private val queuedDownloads = mutableSetOf<String>()
-    private val downloadMutex = kotlinx.coroutines.sync.Mutex()
-    private var localSongs = emptyMap<Long, Song>()
+    private val localPlaylistStore = LocalPlaylistStore(File(appContext.filesDir, "user_data"))
+    private val localLibrary =
+        LocalLibraryRepository(appContext, MusicServices.state) { permission, onResult ->
+            AppHost.current?.requestMediaPermission(permission, onResult) ?: onResult(false)
+        }
 
-    override fun hasLocalMusicPermission(): Boolean = sharedMusic.canScan()
+    /** 入队去重集合；调用方可能来自任意线程（快速连点 / 后台续传），故用并发集合。 */
+    private val queuedDownloads: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+
+    override fun hasLocalMusicPermission(): Boolean = localLibrary.hasPermission()
 
     override fun requestLocalMusicPermission(onResult: (Boolean) -> Unit) {
-        if (sharedMusic.canScan()) onResult(true)
-        else MainActivity.instance?.requestMediaPermission(sharedMusic.readPermission(), onResult) ?: onResult(false)
+        localLibrary.requestMediaPermission(onResult)
     }
 
-    override suspend fun scanLocalMusic(): List<Song> {
-        val songs = sharedMusic.scan()
+    override suspend fun scanLocalMusic(): List<Song> = localLibrary.scan()
+
+    override suspend fun scanDownloadedMusic(): List<Song> =
         withContext(Dispatchers.Main.immediate) {
-            localSongs = songs.associateBy { it.id }
-            st.downloadedSongKeys = withContext(Dispatchers.IO) { sharedMusic.downloadedKeys() }
+            localLibrary.scanDownloads()
         }
-        return songs
-    }
 
-    override suspend fun scanDownloadedMusic(): List<Song> = withContext(Dispatchers.Main.immediate) {
-        val keysBeforeScan = st.downloadedSongKeys
-        val library = sharedMusic.scanDownloads()
-        val finishedWhileScanning = st.downloadedSongKeys - keysBeforeScan
-        st.downloadedSongKeys = library.sourceKeys + finishedWhileScanning
-        localSongs = localSongs + library.songs.associateBy { it.id }
-        library.songs
+    private val songDownloader by lazy {
+        SongDownloader(
+            legacyStorageDenied = {
+                Build.VERSION.SDK_INT <= 28 &&
+                    appContext.checkCallingOrSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+            },
+            requestLegacyStoragePermission = { onResult ->
+                val host = AppHost.current
+                if (host == null) {
+                    onResult(null)
+                } else {
+                    host.requestMediaPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) { granted ->
+                        onResult(granted)
+                    }
+                }
+            },
+            tryEnqueue = { key -> queuedDownloads.add(key) },
+            dequeue = { key -> queuedDownloads.remove(key) },
+            isAlreadyStored = { song -> withContext(Dispatchers.IO) { localLibrary.uriFor(song) } != null },
+            resolveUrl = { song -> resolveUrl(song, updatePlaybackQuality = false) },
+            download = { song, url -> localLibrary.download(song, url) },
+            markDownloaded = { song -> st.addDownloadedKey(song.platformKey) },
+            notify = { message -> showToast(message) },
+            runAsync = { block -> scope.launch { block() } },
+            reportFailure = { error ->
+                android.util.Log.w("ASMusicDownload", "Download failed: " + error.javaClass.simpleName)
+            },
+        )
     }
 
     override fun downloadSongs(songs: List<Song>) {
-        val batch = songs.filter { it.platform != MusicPlatform.Local }.distinctBy { it.platformKey }
-        if (batch.isEmpty()) {
-            showToast("所选歌曲已在本机")
-            return
-        }
-        val permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-        if (android.os.Build.VERSION.SDK_INT <= 28 && appContext.checkCallingOrSelfPermission(permission) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            MainActivity.instance?.requestMediaPermission(permission) { granted ->
-                if (granted) downloadSongs(batch) else showToast("请允许存储权限后再下载")
-            } ?: showToast("请在应用内开启存储权限后再下载")
-            return
-        }
-        val added = batch.filter { queuedDownloads.add(it.platformKey) }
-        if (added.isEmpty()) {
-            showToast("所选歌曲已在下载队列中")
-            return
-        }
-        showToast("已排队下载 "+added.size+" 首")
-        scope.launch {
-            var saved = 0
-            var skipped = 0
-            try {
-                downloadMutex.lock()
-                try {
-                    for (song in added) {
-                        try {
-                            if (withContext(Dispatchers.IO) { sharedMusic.uriFor(song) } != null) {
-                                skipped++
-                            } else {
-                                val url = resolveUrl(song, updatePlaybackQuality = false) ?: continue
-                                sharedMusic.download(song, url)
-                                saved++
-                            }
-                            st.downloadedSongKeys = st.downloadedSongKeys + song.platformKey
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            android.util.Log.w("ASMusicDownload", "Download failed: "+error.javaClass.simpleName)
-                        }
-                    }
-                } finally {
-                    downloadMutex.unlock()
-                }
-                val failed = added.size - saved - skipped
-                showToast("已下载 "+saved+" 首，已存在 "+skipped+" 首，失败 "+failed+" 首" +
-                    if (failed > 0) "。请检查音源、网络和存储空间" else "")
-            } finally {
-                added.forEach { queuedDownloads.remove(it.platformKey) }
-            }
-        }
+        songDownloader.enqueue(songs)
     }
 
-    private suspend fun localPlaybackUri(song: Song): String? = withContext(Dispatchers.IO) {
-        if (song.platform != MusicPlatform.Local || sharedMusic.canPlayLocal(song.sourceId)) {
-            sharedMusic.uriFor(song)
-        } else null
-    }
-    private val probeHttp = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(9, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private suspend fun localPlaybackUri(song: Song): String? =
+        withContext(Dispatchers.IO) {
+            localLibrary.playbackUri(song)
+        }
 
-    private val scriptHttp = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val probeHttp =
+        OkHttpClient
+            .Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
 
     /** Up-next list, filled by [playFrom] so the capsule's prev/next buttons work. */
     private var queue: List<Song> = emptyList()
-    /** 心动模式预取的推荐曲，避免每切一首就发一次网络请求。 */
-    private val heartPool = ArrayDeque<Song>()
-    /** 心动模式进入前的队列快照，用于退出时恢复。 */
-    private var heartSavedQueue: List<Song>? = null
-    private var heartSavedIndex = 0
-    /** 心动流的前瞻窗口（老歌 / 推荐交替）。 */
-    private val heartStream = ArrayDeque<Song>()
+
+    /** 心动模式的窗口 / 预取池 / 进入前快照都在 HeartModeSession 里。 */
+    private val heartModeSession = HeartModeSession()
+
     /** 最近播放过的歌曲，用于去重。 */
     private val recentPlayed = ArrayDeque<Long>()
     private var queueIndex = 0
+    private val queueController = PlaybackQueueController()
+    private val qualitySwitchGate = PlaybackQualitySwitchGate()
     private var playToken = 0
+    private var playJob: Job? = null
+    private var plannedShuffleIndex: Int? = null
+
     /** Seek requested before the new stream finished resolving. */
     private var pendingSeekMs: Long? = null
-    /** Per-session quality map; /song/detail is not re-requested for every play. */
-    private val qualityCache = HashMap<Long, List<SongQuality>>()
+    private val playSession = PlaySessionTracker()
+
+    /** Called on the main thread when ExoPlayer actually starts/stops producing audio. */
+    fun onPlayerPlayingChanged(playing: Boolean) {
+        persistPlayProgress(playSession.setPlaying(playing))
+        // Pause / stop / error: save immediately so a later cold start resumes here.
+        if (!playing) writeCurrentPlayback()
+    }
+
+    /** Called on the main thread from the 500ms playback ticker while playing. */
+    fun onPlayerPlaybackTick() {
+        persistPlayProgress(playSession.tick())
+        val now = System.currentTimeMillis()
+        if (PlaybackPersistencePolicy.shouldPersistProgress(
+                now,
+                playbackSnapshotPersister.lastPersistAt,
+                st.playing,
+            )
+        ) {
+            writeCurrentPlayback(now)
+        }
+    }
+
+    private val playbackSnapshotPersister by lazy {
+        PlaybackSnapshotPersister(
+            currentSong = { st.currentSong },
+            queue = { queue },
+            queueIndex = { queueIndex },
+            playMode = { st.playMode },
+            positionMs = { st.positionMs },
+            qualityOverride = { st.qualityOverride },
+            currentQualityLevel = { st.currentQuality?.level },
+            source = {
+                PlaybackSourceContext(
+                    heartMode = st.heartMode,
+                    heartModeFromHome = st.heartModeFromHome,
+                    heartSavedQueue = heartModeSession.savedQueue.orEmpty(),
+                    heartSavedIndex = heartModeSession.savedIndex,
+                )
+            },
+            writeJson = { json -> config.playbackSnapshotJson = json },
+            now = { System.currentTimeMillis() },
+        )
+    }
+
+    private val playbackSnapshotRestorer: PlaybackSnapshotRestorer by lazy {
+        PlaybackSnapshotRestorer(
+            inputs = {
+                PlaybackSnapshotRestorer.Inputs(
+                    hasCurrentSong = st.currentSong != null,
+                    rawSnapshotJson = config.playbackSnapshotJson,
+                    legacySongJson = config.lastSongJson,
+                    legacyQueueJson = config.lastQueueJson,
+                    legacyQueueIndex = config.lastQueueIndex,
+                    legacyPositionMs = config.lastSongPosMs,
+                    legacyPlayMode = config.playMode,
+                )
+            },
+            decodeSong = { raw -> runCatching { songFromJson(JSONObject(raw)) }.getOrNull() },
+            applySnapshot = { snapshot ->
+                val saved = snapshot.currentSong
+                st.currentSong = saved
+                st.durationMs = saved.durationMs
+                st.positionMs = snapshot.positionMs
+                st.playing = false
+                st.playMode = snapshot.playMode
+                queue = snapshot.queue
+                queueIndex = snapshot.queueIndex
+                queueController.reset(queue.size, queueIndex, st.playMode)
+                st.playQueue = queue
+                st.queueIndex = queueIndex
+                st.qualityOverride = snapshot.qualityOverride
+                st.currentQuality =
+                    snapshot.currentQualityLevel?.let {
+                        SongQuality(AudioQuality.from(it))
+                    }
+                val context = snapshot.source
+                st.heartMode = context.heartMode
+                st.heartModeFromHome = context.heartModeFromHome
+                heartModeSession.restoreSnapshot(context.heartSavedQueue, context.heartSavedIndex)
+            },
+        )
+    }
+
+    private val stateRestorer by lazy {
+        StateRestorer(config, st) { BatteryAssist.isFullyAllowed(appContext) }
+    }
+
+    /** Event-driven persistence of the complete playback snapshot. */
+    private fun writeCurrentPlayback(now: Long = System.currentTimeMillis()) {
+        playbackSnapshotPersister.write(now)
+    }
+
+    private fun persistPlayProgress(progress: ActivePlay?) {
+        if (progress == null) return
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                cache.savePlay(
+                    PlayRecord(
+                        song = progress.song,
+                        at = progress.startedAtWall,
+                        sessionId = progress.sessionId,
+                        playedMs = progress.playedMs,
+                    ),
+                )
+            }
+            st.recentSongs = withContext(Dispatchers.IO) { cache.recentSongs(20) }
+        }
+    }
+
     private data class ScriptCandidate(
         val url: String,
         val latencyMs: Long,
         val qualityLevel: String,
-        val sourceId: String
+        val sourceId: String,
     )
-    /** Stable random pick for the “随机个人歌单” Today card (one per session). */
-    private var randomCustomCard: Playlist? = null
+
     /** Resolved LX script URLs, valid for a short window to avoid re-running the script. */
     private val scriptUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** 脚本导入 / 持久化 / 启用删除都在 ScriptRepository 里；脚本变化时顺带清掉解析缓存。 */
+    private val scriptRepository = ScriptRepository(config) { scriptUrlCache.clear() }
 
     init {
         // Called by MusicPlayer.toggle() after a network/IO error. Re-resolve the
@@ -240,8 +339,10 @@ class MusicBridgeImpl(
                 val position = st.positionMs
                 scope.launch {
                     val tResolve = System.currentTimeMillis()
-            val url = withContext(Dispatchers.IO) { resolveUrl(song) }
-            timingLog("resolve song=${song.id} ${System.currentTimeMillis() - tResolve}ms url=${if (url.isNullOrBlank()) "null" else "ok"}")
+                    val url = withContext(Dispatchers.IO) { resolveUrl(song) }
+                    timingLog(
+                        "resolve song=${song.id} ${System.currentTimeMillis() - tResolve}ms url=${if (url.isNullOrBlank()) "null" else "ok"}",
+                    )
                     if (url.isNullOrBlank()) {
                         showToast("重试失败：请检查网络或音源")
                     } else {
@@ -254,216 +355,95 @@ class MusicBridgeImpl(
         }
     }
 
-    // ---- 平台索引（M1/T15） ----
-    @Volatile private var lastIndexSaveAt = 0L
+    // 恢复 / 导出 / 限流落盘都在 PlatformIndexStore 里，这里只做转发。
+    private val platformIndexStore = PlatformIndexStore(config)
 
-    /** 从 SharedPreferences 恢复合成 id 索引；坏数据直接忽略，不影响启动。 */
-    private fun loadPlatformIndex() {
-        val raw = config.platformIndex
-        if (raw.isBlank() || raw == "[]") return
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val platform = MusicPlatform.fromId(item.optString("p")) ?: continue
-                val id = item.optLong("id", 0L)
-                if (id == 0L) continue
-                st.rememberPlatform(id, platform, item.optString("s"))
-            }
-        }
+    /**
+     * 平台索引落盘：搜索一次会带来几十首非网易云歌曲，限流到 30 秒写一次。
+     *
+     * 只覆盖 [onSongRemembered]，不覆盖 `rememberSong`，
+     * 保证 `state.songCache` 与索引在 Android 上始终一起写入。
+     */
+    override fun onSongRemembered(song: Song) {
+        platformIndexStore.onSongRemembered(st, song)
     }
 
-    /** 导出索引（最多 500 条，最新的在后）以便重启后识别非网易云歌曲。 */
-    private fun encodePlatformIndex(): String {
-        val ids = st.platformIndex.keys.toList()
-        val arr = JSONArray()
-        for (i in (ids.size - 500).coerceAtLeast(0) until ids.size) {
-            val id = ids[i]
-            val ref = st.platformIndex[id] ?: continue
-            arr.put(JSONObject().put("id", id).put("p", ref.platform.id).put("s", ref.sourceId))
-        }
-        return arr.toString()
-    }
+    // 偏好读写都在 SearchPrefsStore 里；这里只做 MusicState 变更后的持久化触发。
+    private val searchPrefs = SearchPrefsStore(config)
 
-    /** 索引写入很频繁（搜索一次几十首），限流到 30 秒一次。 */
-    private fun persistPlatformIndexIfDue() {
-        val now = System.currentTimeMillis()
-        if (now - lastIndexSaveAt < 30_000L) return
-        lastIndexSaveAt = now
-        runCatching { config.platformIndex = encodePlatformIndex() }
-    }
-
-    override fun rememberSong(song: Song) {
-        st.rememberPlatform(song.id, song.platform, song.sourceId.ifBlank { song.id.toString() })
-        if (song.platform != MusicPlatform.Netease) persistPlatformIndexIfDue()
-    }
-
-    /** true = 该 id 属于非网易云平台，不能拿去请求网易云接口（否则会拿到别人的歌词/评论）。 */
-    // ---- 搜索历史 / 参与平台持久化（M4/T10、T11） ----
     override fun addSearchHistory(query: String) {
         super.addSearchHistory(query)
-        runCatching { config.searchHistory = st.searchHistory }
+        searchPrefs.persistHistory(st)
     }
 
     override fun removeSearchHistory(query: String) {
         super.removeSearchHistory(query)
-        runCatching { config.searchHistory = st.searchHistory }
+        searchPrefs.persistHistory(st)
     }
 
     override fun clearSearchHistory() {
         super.clearSearchHistory()
-        runCatching { config.searchHistory = emptyList<String>() }
+        searchPrefs.persistHistory(st)
     }
 
     override fun setAvatarSource(source: AvatarSource) {
         super.setAvatarSource(source)
-        runCatching { config.avatarSource = source.encode() }
+        searchPrefs.persistAvatarSource(source.encode())
     }
 
-    override suspend fun localImage(path: String): ImageBitmap? = withContext(Dispatchers.IO) {
-        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-    }
-
-    override fun setPlatformSearchEnabled(platform: MusicPlatform, enabled: Boolean) {
-        super.setPlatformSearchEnabled(platform, enabled)
-        runCatching { config.searchPlatforms = st.searchPlatformIds.joinToString(",") }
-    }
-
-    /** 启动时恢复搜索历史与参与平台；坏数据忽略。 */
-    private fun loadSearchPrefs() {
-        st.searchHistory = config.searchHistory
-        val raw = config.searchPlatforms
-        if (!raw.isNullOrBlank()) {
-            st.searchPlatformIds = raw.split(",").filter { it.isNotBlank() }.toSet()
-            st.searchPlatformsConfigured = true
+    override suspend fun localImage(path: String): ImageBitmap? =
+        withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
         }
+
+    override fun setPlatformSearchEnabled(
+        platform: MusicPlatform,
+        enabled: Boolean,
+    ) {
+        super.setPlatformSearchEnabled(platform, enabled)
+        searchPrefs.persistPlatforms(st)
     }
 
-    private fun isForeignSong(id: Long): Boolean =
-        (st.platformIndex[id]?.platform ?: return false) != MusicPlatform.Netease
+    /** true = 该 id 属于非网易云平台，不能拿去请求网易云接口（否则会拿到别人的歌词/评论）。 */
+    private fun isForeignSong(id: Long): Boolean = (st.platformIndex[id]?.platform ?: return false) != MusicPlatform.Netease
 
     fun initState() {
         scope.launch {
-            val keys = withContext(Dispatchers.IO) { sharedMusic.downloadedKeys() }
-            st.downloadedSongKeys = st.downloadedSongKeys + keys
+            val keys = withContext(Dispatchers.IO) { localLibrary.downloadedKeys() }
+            st.addDownloadedKeys(keys)
         }
         st.serverUrl = config.serverUrl
+        st.proxyToken = config.proxyToken.orEmpty()
         st.directMode = config.directMode
         st.loggedIn = !config.cookie.isNullOrBlank()
-        // 恢复上次退出前的歌曲与进度：底栏播放器常驻显示，但不自动播放。
-        runCatching {
-            if (st.currentSong == null) {
-                val raw = config.lastSongJson
-                if (raw.isNotBlank()) {
-                    val saved = songFromJson(JSONObject(raw))
-                    st.currentSong = saved
-                    st.durationMs = saved.durationMs
-                    // 上次停在末尾（播完）就从 0 开始，别一进来就"结尾暂停"。
-                    val savedPos = config.lastSongPosMs
-                    st.positionMs = if (saved.durationMs > 0 && savedPos >= saved.durationMs - 3_000L) {
-                        0L
-                    } else {
-                        savedPos.coerceIn(0L, saved.durationMs)
-                    }
-                    st.playing = false
-                    queue = listOf(saved)
-                    queueIndex = 0
-                    st.playQueue = queue
-                    st.queueIndex = 0
-                }
-            }
-        }
-        // 每 5 秒把当前歌曲与位置写盘，被杀掉也能接上。
-        scope.launch {
-            while (true) {
-                delay(5_000)
-                val song = st.currentSong ?: continue
-                runCatching {
-                    config.lastSongJson = songToJson(song).toString()
-                    // 播完停在末尾时不要把 duration 记成"上次进度"，否则下次恢复一进来就是结尾。
-                    val d = st.durationMs
-                    config.lastSongPosMs =
-                        if (d > 0 && st.positionMs >= d - 1_000L) 0L else st.positionMs
-                }
-            }
-        }
-        // 预热内置 Node 服务：解压 music-api.zip 并拉起 LX/QQ/酷狗 三个本地服务，
-        // 这样首次点「QQ/酷狗 登录」或首次播放时不用再等解压。
-        scope.launch(Dispatchers.IO) { runCatching { ensureLocalPlaylists() } }
-        scope.launch(Dispatchers.IO) {
-            runCatching { NodeRuntime.ensure(appContext) }
-            runCatching { ensureMusicApiReady(MusicPlatform.QQMusic) }
-        }
-        loadPlatformIndex()
-        loadAccounts()
-        loadSearchPrefs()
-        st.qqLyricEnabled = config.qqLyricEnabled
-        st.avatarSource = AvatarSource.decode(config.avatarSource)
-        st.todayKinds = config.todayKinds
-            .filter { it != PlaylistKind.NewRelease }
-            .ifEmpty { Fixtures.defaultTodayKinds }
-        st.capsuleOnLeft = config.capsuleOnLeft
-        st.capsuleCorner = config.capsuleCorner
-        st.detailTopStyle = runCatching {
-            DetailTopStyle.valueOf(config.detailTopStyle)
-        }.getOrDefault(DetailTopStyle.Solid)
-        st.audioCacheLimitMb = config.audioCacheLimitMb
-        st.playMode = runCatching { PlayMode.valueOf(config.playMode) }.getOrDefault(PlayMode.LoopAll)
-        st.weekGoalMinutes = config.weekGoalMinutes
-        st.wifiQuality = config.wifiQuality
-        st.mobileQuality = config.mobileQuality
-        st.wordByWord = config.wordByWord
-        st.showTranslation = config.showTranslation
-        st.lyricGlow = config.lyricGlow
-        st.amllFontSize = config.amllFontSize
-        st.amllFontWeight = config.amllFontWeight
-        st.amllFontFamily = config.amllFontFamily
-        st.amllMaskProfanity = config.amllMaskProfanity
-        st.amllTtmlEnabled = config.amllTtmlEnabled
-        st.amllTtmlSource = config.amllTtmlSource
-        st.amllFontFile = config.amllFontFile
-        st.amllResumeDelay = config.amllResumeDelay
-        st.amllStaticBg = config.amllStaticBg
-        st.posterConfig = PosterConfig(
-            bg = PosterBg.entries.getOrElse(config.posterBg) { PosterBg.Blur },
-            blurLevel = config.posterBlur.coerceIn(1, 3),
-            ratio = PosterRatio.entries.getOrElse(config.posterRatio) { PosterRatio.Story9x16 },
-            lyricLines = config.posterLines.coerceIn(1, 4),
-            fontScale = config.posterFont,
-            showTranslation = config.posterTrans,
-            showInfoCard = config.posterInfo,
-            showAvatar = config.posterAvatar,
-            showAlbum = config.posterAlbum,
-            watermark = config.posterWatermark
-        )
+        st.playMode = StateRestorer.playMode(config.playMode)
         st.heartMode = config.heartMode
-        st.kugouKrcEnabled = config.kugouKrcEnabled
-        st.lyricSynthWords = config.lyricSynthWords
-        st.lyricKeepSung = config.lyricKeepSung
-        st.keepAmllWarm = config.keepAmllWarm
-        st.prefetchNext = config.prefetchNext
-        st.waitForCache = config.waitForCache
-        st.lyricSpring = config.lyricSpring
-        st.lyricFlow = config.lyricFlow
-        st.lyricFont = config.lyricFont
-        st.translationFont = config.translationFont
-        st.backgroundAllowed = BatteryAssist.isFullyAllowed(appContext)
-        st.hazeHeightDp = config.hazeHeightDp
-        st.hazeOpaqueDp = config.hazeOpaqueDp
-        st.hazeBlurDp = config.hazeBlurDp
-        st.hazeScrim = config.hazeScrim
-        st.uiScale = config.uiScale
-        st.detailHideTabs = config.detailHideTabs
-        st.fluidBlurDp = config.fluidBlurDp
-        st.fluidWarp = config.fluidWarp
-        st.fluidSpeed = config.fluidSpeed
-        st.fluidDark = config.fluidDark
-        refreshScripts()
+        // 恢复上次退出前的完整播放快照：底栏播放器常驻显示，但不自动播放。
+        val restoreOutcome = playbackSnapshotRestorer.restore()
+        if (restoreOutcome is PlaybackSnapshotRestorer.Outcome.Restored) {
+            playbackSnapshotPersister.markRestored(
+                if (restoreOutcome.fromLegacy) null else restoreOutcome.rawSnapshotJson,
+            )
+            if (restoreOutcome.fromLegacy) writeCurrentPlayback()
+        }
+        // No periodic persistence loop: start, song changes, pause, seek, release and
+        // 20-second checkpoints while actually playing save state on demand.
+        // 内置 Node 与 QQ/酷狗上游改为按需启动：首次脚本解析、QQ/酷狗搜索或登录时
+        // 才由对应入口调用 ensureMusicApiReady()，空闲 5 分钟后由 NodeRuntime 自动释放。
+        scope.launch(Dispatchers.IO) { runCatching { localPlaylistRepo.list() } }
+        platformIndexStore.restore(st)
+        accountStore.restore(st)
+        searchPrefs.restore(st)
+        stateRestorer.restorePreferences()
+        // 系统“移除动画”打开时（动画时长缩放为 0）自动等效开启减少动态效果。
+        st.systemAnimationsOff = MotionPolicy.systemAnimationsOff(systemAnimatorDurationScale())
+        scriptRepository.refresh(st)
         scope.launch {
             st.recentSongs = withContext(Dispatchers.IO) { cache.recentSongs(20) }
-            st.cacheInfo = withContext(Dispatchers.IO) {
-                cache.info().copy(audioBytes = player.audioCacheBytes())
-            }
+            st.cacheInfo =
+                withContext(Dispatchers.IO) {
+                    cache.info().copy(audioBytes = player.audioCacheBytes())
+                }
             // Recover a QR authorization that the UI poller missed.
             if (!st.loggedIn) redeemQr()
             if (st.loggedIn) {
@@ -476,386 +456,120 @@ class MusicBridgeImpl(
                 }
             }
         }
+        registerPrefetchNetworkCallback()
     }
 
-    // ---- catalogue (cache first, then real API, then local fallback) ----
-
-    // ---- 本地歌单（P3） ----
-    private val localPlaylistLock = Any()
-    @Volatile private var localPlaylistsLoaded = false
-    private val localPlaylistsKey = "local_playlists_v1"
-
-    private suspend fun ensureLocalPlaylists(): List<LocalPlaylist> {
-        if (localPlaylistsLoaded) return st.localPlaylists
-        val json = runCatching { cache.read(localPlaylistsKey) }.getOrNull()
-        val list = json?.let { parseLocalPlaylists(it) }.orEmpty()
-        st.localPlaylists = list
-        localPlaylistsLoaded = true
-        return list
+    // 逻辑已拆到 LocalPlaylistRepository：加载/落盘/增删改排都在那边，这里只做转发，
+    // 保证 MusicBridge 的对外语义（失败返回 false 且不改内存）不变。
+    private val localPlaylistRepo by lazy {
+        LocalPlaylistRepository(localPlaylistStore, st) { cache.read(LEGACY_LOCAL_PLAYLISTS_KEY)?.toString() }
     }
 
-    private fun parseLocalPlaylists(j: JSONObject): List<LocalPlaylist> {
-        val arr = j.optJSONArray("v") ?: return emptyList()
-        val out = ArrayList<LocalPlaylist>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optString("id")
-            if (id.isBlank()) continue
-            out += LocalPlaylist(
-                id = id,
-                name = o.optString("name").ifBlank { "未命名歌单" },
-                coverUrl = o.optString("cover").takeIf { it.isNotBlank() },
-                createdAt = o.optLong("createdAt", 0L),
-                order = o.optInt("order", 0),
-                songs = songsFromJson(o.optJSONObject("songs"))
-            )
-        }
-        return out.sortedBy { it.order }
-    }
+    override suspend fun localPlaylists(): List<LocalPlaylist> = localPlaylistRepo.list()
 
-    private fun localPlaylistsToJson(list: List<LocalPlaylist>): JSONObject = JSONObject().put(
-        "v",
-        JSONArray().apply {
-            list.forEach { p ->
-                put(
-                    JSONObject()
-                        .put("id", p.id)
-                        .put("name", p.name)
-                        .put("cover", p.coverUrl ?: "")
-                        .put("createdAt", p.createdAt)
-                        .put("order", p.order)
-                        .put("songs", songsToJson(p.songs))
-                )
-            }
-        }
-    )
+    override suspend fun createLocalPlaylist(name: String): LocalPlaylist? = localPlaylistRepo.create(name)
 
-    private suspend fun persistLocalPlaylists(list: List<LocalPlaylist>) {
-        st.localPlaylists = list
-        runCatching { cache.write(localPlaylistsKey, localPlaylistsToJson(list)) }
-    }
+    override suspend fun renameLocalPlaylist(
+        id: String,
+        name: String,
+    ): Boolean = localPlaylistRepo.rename(id, name)
 
-    override suspend fun localPlaylists(): List<LocalPlaylist> = ensureLocalPlaylists()
+    override suspend fun deleteLocalPlaylist(id: String): Boolean = localPlaylistRepo.delete(id)
 
-    override suspend fun createLocalPlaylist(name: String): LocalPlaylist? = withContext(Dispatchers.IO) {
-        val clean = name.trim()
-        if (clean.isBlank()) return@withContext null
-        val list = ensureLocalPlaylists()
-        val created = LocalPlaylist(
-            id = "local-" + System.currentTimeMillis().toString(36),
-            name = clean,
-            createdAt = System.currentTimeMillis(),
-            order = (list.maxOfOrNull { it.order } ?: -1) + 1
-        )
-        persistLocalPlaylists(list + created)
-        created
-    }
+    override suspend fun addSongsToLocalPlaylist(
+        id: String,
+        songs: List<Song>,
+    ): Boolean = localPlaylistRepo.addSongs(id, songs)
 
-    override suspend fun renameLocalPlaylist(id: String, name: String): Boolean = withContext(Dispatchers.IO) {
-        val clean = name.trim()
-        if (clean.isBlank()) return@withContext false
-        val list = ensureLocalPlaylists()
-        if (list.none { it.id == id }) return@withContext false
-        persistLocalPlaylists(list.map { if (it.id == id) it.copy(name = clean) else it })
-        true
-    }
+    override suspend fun removeSongsFromLocalPlaylist(
+        id: String,
+        songKeys: Set<String>,
+    ): Boolean = localPlaylistRepo.removeSongs(id, songKeys)
 
-    override suspend fun deleteLocalPlaylist(id: String): Boolean = withContext(Dispatchers.IO) {
-        val list = ensureLocalPlaylists()
-        if (list.none { it.id == id }) return@withContext false
-        persistLocalPlaylists(
-            list.filterNot { it.id == id }.mapIndexed { i, p -> p.copy(order = i) }
-        )
-        true
-    }
+    override suspend fun reorderLocalPlaylist(
+        id: String,
+        orderedSongKeys: List<String>,
+    ): Boolean = localPlaylistRepo.reorder(id, orderedSongKeys)
 
-    override suspend fun addSongsToLocalPlaylist(id: String, songs: List<Song>): Boolean = withContext(Dispatchers.IO) {
-        if (songs.isEmpty()) return@withContext false
-        val list = ensureLocalPlaylists()
-        val target = list.firstOrNull { it.id == id } ?: return@withContext false
-        val seen = target.songs.map { it.platformKey }.toMutableSet()
-        val merged = target.songs.toMutableList()
-        songs.forEach { song ->
-            if (seen.add(song.platformKey)) merged += song.copy(variants = emptyList())
-        }
-        persistLocalPlaylists(
-            list.map { p ->
-                if (p.id == id) p.copy(songs = merged, coverUrl = p.coverUrl ?: merged.firstOrNull()?.coverUrl)
-                else p
-            }
-        )
-        true
-    }
+    override suspend fun reorderLocalPlaylists(orderedIds: List<String>): Boolean = localPlaylistRepo.reorderPlaylists(orderedIds)
 
-    override suspend fun removeSongsFromLocalPlaylist(id: String, songKeys: Set<String>): Boolean = withContext(Dispatchers.IO) {
-        val list = ensureLocalPlaylists()
-        val target = list.firstOrNull { it.id == id } ?: return@withContext false
-        val remaining = target.songs.filterNot { it.platformKey in songKeys }
-        persistLocalPlaylists(list.map {
-            if (it.id == id) it.copy(songs = remaining, coverUrl = remaining.firstOrNull()?.coverUrl) else it
-        })
-        true
-    }
+    override fun localPlaylistContains(
+        id: String,
+        song: Song,
+    ): Boolean = localPlaylistRepo.contains(id, song)
 
-    override suspend fun reorderLocalPlaylist(id: String, orderedSongKeys: List<String>): Boolean = withContext(Dispatchers.IO) {
-        val list = ensureLocalPlaylists()
-        val target = list.firstOrNull { it.id == id } ?: return@withContext false
-        val byKey = target.songs.associateBy { it.platformKey }
-        val wanted = orderedSongKeys.toSet()
-        val ordered = orderedSongKeys.mapNotNull { byKey[it] } + target.songs.filterNot { it.platformKey in wanted }
-        persistLocalPlaylists(list.map { if (it.id == id) it.copy(songs = ordered, coverUrl = ordered.firstOrNull()?.coverUrl) else it })
-        true
-    }
-
-    override suspend fun reorderLocalPlaylists(orderedIds: List<String>): Boolean = withContext(Dispatchers.IO) {
-        val list = ensureLocalPlaylists()
-        val byId = list.associateBy { it.id }
-        val wanted = orderedIds.toSet()
-        val ordered = orderedIds.mapNotNull { byId[it] } + list.filterNot { it.id in wanted }
-        persistLocalPlaylists(ordered.mapIndexed { i, p -> p.copy(order = i) })
-        true
-    }
-
-    override fun localPlaylistContains(id: String, song: Song): Boolean =
-        st.localPlaylists.firstOrNull { it.id == id }?.songs?.any { it.platformKey == song.platformKey } == true
-
-    // ---- 收藏抽屉（P1） ----
-    private val neteasePlaylistMembers = HashMap<Long, Pair<Long, Set<Long>>>()
-    private val neteasePlaylistMembersTtl = 5 * 60_000L
-
-    private suspend fun neteasePlaylistMemberIds(playlistId: Long): Set<Long> {
-        val now = System.currentTimeMillis()
-        neteasePlaylistMembers[playlistId]?.let { (at, ids) ->
-            if (now - at < neteasePlaylistMembersTtl) return ids
-        }
-        val songs = runCatching { playlistSongs(playlistId) }.getOrNull().orEmpty()
-        val ids = songs.map { it.id }.toSet()
-        neteasePlaylistMembers[playlistId] = now to ids
-        return ids
-    }
-
-    override suspend fun collectTargets(song: Song): List<CollectRow> = withContext(Dispatchers.IO) {
-        val rows = ArrayList<CollectRow>()
-        if (song.platform != MusicPlatform.Local) {
-            val liked = st.likedIds.contains(song.id)
-            rows += CollectRow(
-                kind = CollectKind.Liked,
-                id = song.id,
-                name = "我喜欢的音乐",
-                contains = liked,
-                enabled = song.platform == MusicPlatform.Netease,
-                note = if (song.platform != MusicPlatform.Netease) "该平台不支持喜欢" else ""
-            )
-            val playlists = runCatching { personalPlaylists() }.getOrNull().orEmpty()
-            val members = coroutineScope {
-                playlists.map { p -> async { p.id to neteasePlaylistMemberIds(p.id) } }.awaitAll()
-            }.toMap()
-            playlists.forEach { p ->
-                val contains = members[p.id]?.contains(song.id) == true
-                rows += CollectRow(
-                    kind = CollectKind.Netease,
-                    id = p.id,
-                    name = p.name,
-                    coverUrl = p.coverUrl,
-                    contains = contains,
-                    enabled = false,
-                    note = if (contains) "已在歌单中" else "暂不支持写入"
-                )
-            }
-        }
-        ensureLocalPlaylists().forEach { lp ->
-            val contains = lp.songs.any { it.platformKey == song.platformKey }
-            rows += CollectRow(
-                kind = CollectKind.Local,
-                localId = lp.id,
-                name = lp.name,
-                coverUrl = lp.coverUrl,
-                contains = contains,
-                enabled = true,
-                note = ""
-            )
-        }
-        rows
-    }
-
-    override suspend fun collectTo(song: Song, row: CollectRow, add: Boolean): CollectOutcome = withContext(Dispatchers.IO) {
-        when (row.kind) {
-            CollectKind.Liked -> {
-                if (song.platform != MusicPlatform.Netease) return@withContext CollectOutcome.Unsupported
-                if (st.likedIds.contains(song.id) == add) return@withContext CollectOutcome.AlreadyThere
-                if (likeSong(song.id, add)) CollectOutcome.Added else CollectOutcome.Failed
-            }
-            CollectKind.Netease -> CollectOutcome.Unsupported
-            CollectKind.Local -> {
-                val ok = if (add) addSongsToLocalPlaylist(row.localId, listOf(song))
-                else removeSongsFromLocalPlaylist(row.localId, setOf(song.platformKey))
-                if (ok) CollectOutcome.Added else CollectOutcome.Failed
-            }
-        }
-    }
-
-    // ---- 平台专辑 / 歌手（M8/T18） ----
-    override suspend fun albumDetail(platform: MusicPlatform, sourceId: String): PlatformAlbum? =
-        withContext(Dispatchers.IO) { PlatformMedia.album(platform, sourceId) }
-
-    override suspend fun artistDetail(platform: MusicPlatform, sourceId: String): PlatformArtist? =
-        withContext(Dispatchers.IO) { PlatformMedia.artist(platform, sourceId) }
-
-    // ---- 平台歌词 / 评论（M7/T17） ----
-    override suspend fun lyricFor(song: Song): List<LyricLine>? = when (song.platform) {
-        MusicPlatform.Netease -> lyric(song.sourceId.toLongOrNull() ?: song.id)
-        MusicPlatform.QQMusic -> if (st.qqLyricEnabled) PlatformExtras.qqLyrics(song.sourceId) else emptyList()
-        MusicPlatform.Kugou -> withContext(Dispatchers.IO) {
-            com.kyant.backdrop.catalog.appstore.music.KugouKrc.lyrics(
-                appContext, song.name, song.artist, song.durationMs, emptyList(), song.sourceId
-            )
-        }
-        // 本地歌曲暂无歌词文件解析（P5 实现）。
-        MusicPlatform.Local -> emptyList()
-    }
-
-    override suspend fun commentsFor(song: Song): List<CommentItem> = when (song.platform) {
-        MusicPlatform.Netease -> comments(song.sourceId.toLongOrNull() ?: song.id)
-        MusicPlatform.Kugou -> PlatformExtras.kugouComments(song.platformExtra)
-        // QQ 评论接口上游已失效（Don't have id or rootcommentid），暂不支持。
-        MusicPlatform.QQMusic -> emptyList()
-        MusicPlatform.Local -> emptyList()
-    }
-
-    // ---- 聚合搜索（M3/T8） ----
-    override suspend fun searchMulti(query: String, platforms: List<MusicPlatform>): SearchResults {
-        val q = query.trim()
-        if (q.isBlank()) return SearchResults()
-        val targets = (if (platforms.isEmpty()) effectiveSearchPlatforms().ifEmpty { listOf(MusicPlatform.Netease) } else platforms)
-            .distinct()
-            .sortedBy { it.ordinal }
-        // 只有一个平台时合并没有意义，直接走原路径（保留它的缓存与降级行为）。
-        if (targets.size == 1 && targets.first() == MusicPlatform.Netease) return search(q)
-        // v6：旧条目没有 variants/tags，会让详情页只剩一个平台胶囊，必须换 key。
-        // v7：上一版结果缺少 platformExtra（酷狗评论要用 MixSongID），换 key 强制重取。
-        // v8：上一版酷狗封面是未替换 {size} 的模板 URL，换 key 强制重取。
-        // v9：上一版结果没有平台的专辑/歌手标识（T18），换 key 强制重取。
-        // v10：结果开始带平台专辑/艺人分组（T18f），换 key 强制重取。
-        val cacheKey = "search10:" + targets.joinToString("+") { it.id } + ":" + q.lowercase()
-        cache.read(cacheKey, TTL_DAY)?.let { cached ->
-            val value = searchFromJson(cached)
-            if (!value.isEmpty) {
-                rememberSongs(value.songs)
-                return value
-            }
-        }
-        val started = System.currentTimeMillis()
-        val parts = coroutineScope {
-            targets.map { platform ->
-                async {
-                    val result = withTimeoutOrNull(3_500L) {
-                        runCatching { searchOne(platform, q) }.getOrDefault(SearchResults())
-                    } ?: SearchResults()
-                    platform to result
-                }
-            }.awaitAll()
-        }
-        val merged = mergeSearch(parts)
-        if (!merged.isEmpty) {
-            rememberSongs(merged.songs)
-            runCatching { cache.write(cacheKey, searchToJson(merged)) }
-        }
-        timingLog("multi-search " + targets.joinToString("+") { it.id } + " " +
-            (System.currentTimeMillis() - started) + "ms songs=" + merged.songs.size)
-        return if (merged.isEmpty) search(q) else merged
-    }
-
-    private suspend fun searchOne(platform: MusicPlatform, q: String): SearchResults = when (platform) {
-        MusicPlatform.Netease -> search(q)
-        MusicPlatform.QQMusic -> SearchResults(songs = NodeSearch.qq(q))
-        MusicPlatform.Kugou -> SearchResults(songs = NodeSearch.kugou(q))
-        MusicPlatform.Local -> SearchResults()
-    }
-
-    /** 严格去重（S1）：同名 + 同歌手 + 时长差 ≤3s 视为同一首，合并来源 tag。 */
-    private fun mergeSearch(parts: List<Pair<MusicPlatform, SearchResults>>): SearchResults {
-        val songs = ArrayList<Song>()
-        var artists: List<com.kyant.backdrop.catalog.appstore.music.ArtistBrief> = emptyList()
-        var albums: List<com.kyant.backdrop.catalog.appstore.music.AlbumBrief> = emptyList()
-        parts.forEach { (platform, result) ->
-            if (artists.isEmpty()) artists = result.artists
-            if (albums.isEmpty()) albums = result.albums
-            result.songs.forEach { song ->
-                val nameKey = normalized(song.name) + "|" + normalized(song.artist)
-                val hit = songs.indexOfFirst { existing ->
-                    normalized(existing.name) + "|" + normalized(existing.artist) == nameKey &&
-                        kotlin.math.abs(existing.durationMs - song.durationMs) <= 3_000L
-                }
-                if (hit >= 0) {
-                    val base = songs[hit]
-                    val plain = song.copy(variants = emptyList())
-                    songs[hit] = base.copy(
-                        tags = (base.tags + base.platform + platform).distinct(),
-                        variants = (base.variants + plain).distinctBy { it.platform }
-                    )
-                } else {
-                    val plain = song.copy(variants = emptyList())
-                    songs += plain.copy(tags = listOf(platform), variants = listOf(plain))
-                }
-            }
-        }
-        // 平台专辑/艺人（T18f）：QQ/酷狗 没有独立的搜索分组接口，直接从命中歌曲里反推。
-        val derivedArtists = deriveArtists(songs)
-        val derivedAlbums = deriveAlbums(songs)
-        return SearchResults(
-            songs = songs.take(60),
-            artists = (artists + derivedArtists).distinctBy { it.platform.id + ":" + it.sourceId + ":" + it.id },
-            albums = (albums + derivedAlbums).distinctBy { it.platform.id + ":" + it.sourceId + ":" + it.id }
+    // 目标枚举、成员缓存与收藏/取消都在 CollectRepository 里；远端能力以回调注入。
+    private val collectRepository by lazy {
+        CollectRepository(
+            state = st,
+            localPlaylists = localPlaylistRepo,
+            personalPlaylists = { personalPlaylists() },
+            playlistSongsResult = { id -> playlistSongsResult(id) },
+            likeSong = { id, like -> likeSong(id, like) },
         )
     }
 
-    /** 从结果歌曲反推平台专辑（去重后作为搜索页「专辑」分组的数据源）。 */
-    private fun deriveAlbums(songs: List<Song>): List<com.kyant.backdrop.catalog.appstore.music.AlbumBrief> =
-        songs.filter {
-            it.platform != MusicPlatform.Netease && it.albumSourceId.isNotBlank() && it.album.isNotBlank()
-        }.distinctBy { it.platform.id + ":" + it.albumSourceId }.map {
-            com.kyant.backdrop.catalog.appstore.music.AlbumBrief(
-                id = it.id,
-                name = it.album,
-                artist = it.artist,
-                coverUrl = it.coverUrl,
-                platform = it.platform,
-                sourceId = it.albumSourceId
-            )
-        }
+    override suspend fun collectTargets(song: Song): List<CollectRow> = collectRepository.targets(song)
 
-    /** 从结果歌曲反推平台艺人；QQ 头像可直接由 singer.mid 拼出。 */
-    private fun deriveArtists(songs: List<Song>): List<com.kyant.backdrop.catalog.appstore.music.ArtistBrief> =
-        songs.filter { it.platform != MusicPlatform.Netease && it.artistSourceId.isNotBlank() }
-            .distinctBy { it.platform.id + ":" + it.artistSourceId }.map { s ->
-                com.kyant.backdrop.catalog.appstore.music.ArtistBrief(
-                    id = 0L,
-                    name = s.artist.split("/").firstOrNull()?.trim().orEmpty().ifBlank { s.artist },
-                    coverUrl = if (s.platform == MusicPlatform.QQMusic)
-                        "https://y.gtimg.cn/music/photo_new/T001R300x300M000" + s.artistSourceId + ".jpg"
-                    else null,
-                    platform = s.platform,
-                    sourceId = s.artistSourceId
-                )
-            }
+    override suspend fun collectTo(
+        song: Song,
+        row: CollectRow,
+        add: Boolean,
+    ): CollectOutcome = collectRepository.collectTo(song, row, add)
 
-    /** 归一化：只保留字母与数字，避免全角/半角、空格与标点造成漏合并。 */
-    private fun normalized(value: String): String {
-        val builder = StringBuilder(value.length)
-        value.lowercase().forEach { ch ->
-            if (ch.isLetterOrDigit()) builder.append(ch)
-        }
-        return builder.toString()
+    // 平台分流、Node 门控与各平台调用都在 PlatformDetailRepository 里；网易云歌词/评论复用本类带缓存的入口。
+    private val platformDetailRepository by lazy {
+        PlatformDetailRepository(
+            appContext = appContext,
+            state = st,
+            ensureNodeReady = { platform -> ensureMusicApiReady(platform) },
+            neteaseLyric = { id -> lyric(id) },
+            neteaseComments = { id -> comments(id) },
+        )
     }
+
+    override suspend fun albumDetail(
+        platform: MusicPlatform,
+        sourceId: String,
+    ): PlatformAlbum? = platformDetailRepository.albumDetail(platform, sourceId)
+
+    override suspend fun artistDetail(
+        platform: MusicPlatform,
+        sourceId: String,
+    ): PlatformArtist? = platformDetailRepository.artistDetail(platform, sourceId)
+
+    override suspend fun lyricFor(song: Song): List<LyricLine>? = platformDetailRepository.lyricFor(song)
+
+    override suspend fun commentsFor(song: Song): List<CommentItem> = platformDetailRepository.commentsFor(song)
+
+    // 并发请求、超时保护、合并去重（SearchMerger）与聚合缓存都在 SearchAggregator 里。
+    private val searchAggregator by lazy {
+        SearchAggregator(
+            readCache = { key -> cache.read(key, TTL_DAY) },
+            writeCache = { key, data -> cache.write(key, data) },
+            rememberSongs = { songs -> this@MusicBridgeImpl.rememberSongs(songs) },
+            searchNetease = { q -> search(q) },
+            ensureNodeReady = { platform -> ensureMusicApiReady(platform) },
+            searchQq = { q -> NodeSearch.qq(q) },
+            searchKugou = { q -> NodeSearch.kugou(q) },
+            effectivePlatforms = { effectiveSearchPlatforms() },
+            log = { line -> timingLog(line) },
+        )
+    }
+
+    override suspend fun searchMulti(
+        query: String,
+        platforms: List<MusicPlatform>,
+    ): SearchResults = searchAggregator.searchMulti(query, platforms)
 
     override suspend fun search(q: String): SearchResults {
-        if (q.isBlank()) return Fixtures.search(q)
+        if (q.isBlank()) return SearchResults()
         // v3 key: entries written before covers / artist portraits were resolved are stale.
         val key = "search3:${q.trim().lowercase()}"
         cache.read(key, TTL_DAY)?.let { cached ->
             val value = searchFromJson(cached)
             if (!value.isEmpty) {
-                refreshInBackground(key, fetch = { api.search(q) }, encode = { searchToJson(it) })
+                cacheFirst.refreshInBackground(key, fetch = { api.search(q) }, encode = { searchToJson(it) })
                 return value
             }
         }
@@ -868,34 +582,42 @@ class MusicBridgeImpl(
             val value = searchFromJson(stale)
             if (!value.isEmpty) return value
         }
-        return Fixtures.search(q)
+        // 生产链路不再用演示歌曲兜底：没有真实结果时把失败原因交给页面展示。
+        return SearchResults(
+            platformErrors =
+                listOf(
+                    SearchPlatformError(MusicPlatform.Netease, "网易云搜索失败，请检查网络或稍后重试"),
+                ),
+        )
     }
 
-    override suspend fun newReleases(): List<Playlist> =
-        cachedPlaylists("newsong", Fixtures.newReleases) { api.newReleases() }
+    override suspend fun newReleases(): List<Playlist> = cacheFirst.cachedPlaylists("newsong", emptyList()) { api.newReleases() }
 
-    override suspend fun newAlbums(): List<Playlist> =
-        cachedPlaylists("newalbum", emptyList()) { api.newAlbums() }
+    override suspend fun newAlbums(): List<Playlist> = cacheFirst.cachedPlaylists("newalbum", emptyList()) { api.newAlbums() }
 
-    override suspend fun dailySongs(): List<Song> =
-        cachedSongs("daily", ttlMs = TTL_DAY) { api.dailySongs() } ?: Fixtures.dailySongs
+    override suspend fun hotPlaylists(): List<Playlist> = cacheFirst.cachedPlaylists("hotplaylists", emptyList()) { api.hotPlaylists(12) }
 
-    override suspend fun toplists(): List<Playlist> =
-        cachedPlaylists("toplists", emptyList()) { api.toplists() }
+    override suspend fun dailySongs(): List<Song> = cacheFirst.cachedSongs("daily", ttlMs = TTL_DAY) { api.dailySongs() }.orEmpty()
 
-    override suspend fun albumDescription(id: Long): String? {
-        val key = "albumdesc2:$id"
-        cache.read(key, TTL_WEEK)?.let { cached ->
-            val text = cached.optString("d")
-            if (text.isNotBlank()) return text
-        }
-        val fresh = runCatching { api.albumDescription(id) }.getOrNull()
-        if (!fresh.isNullOrBlank()) {
-            cache.write(key, JSONObject().put("d", fresh))
-            return fresh
-        }
-        return cache.read(key)?.optString("d")?.takeIf { it.isNotBlank() }
+    override suspend fun toplists(): List<Playlist> = cacheFirst.cachedPlaylists("toplists", emptyList()) { api.toplists() }
+
+    private val songDetailRepository by lazy {
+        SongDetailRepository(
+            readCache = { key, maxAgeMs -> cache.read(key, maxAgeMs) },
+            writeCache = { key, data -> cache.write(key, data) },
+            refreshSongInBackground = { key, fetch ->
+                cacheFirst.refreshInBackground(key, fetch = fetch, encode = { songToJson(it) })
+            },
+            localSong = { id -> localLibrary.song(id) },
+            currentSong = { st.currentSong },
+            isForeignSong = { id -> isForeignSong(id) },
+            fetchAlbumDescription = { id -> api.albumDescription(id) },
+            fetchArtistInfo = { id -> api.artistInfo(id) },
+            fetchSongDetailResult = { id -> api.songDetailResult(id) },
+        )
     }
+
+    override suspend fun albumDescription(id: Long): String? = songDetailRepository.albumDescription(id)
 
     override suspend fun playlistDisplayOrder(): List<String> = config.playlistDisplayOrder
 
@@ -905,364 +627,151 @@ class MusicBridgeImpl(
     }
 
     override suspend fun personalPlaylists(): List<Playlist> =
-        cachedPlaylists("myplaylists", Fixtures.personalPlaylists) { api.personalPlaylists() }
+        cacheFirst.cachedPlaylists("myplaylists", emptyList()) { api.personalPlaylists() }
 
-    override suspend fun playlistSongs(id: Long): List<Song> {
-        // 401 / 402 / 406 are Today-page cards, not playlist ids — asking the API for
-        // them returns an unrelated playlist (or nothing), which is why the detail
-        // page used to show someone else's tracks.
-        if (Fixtures.isVirtualCard(id)) {
-            val card = todayCards().firstOrNull { it.id == id }
-            if (!card?.songs.isNullOrEmpty()) return card.songs
-        }
-        return cachedSongs("pl:$id") { api.playlistSongs(id) } ?: Fixtures.playlistSongs(id)
+    override suspend fun playlistSongs(id: Long): List<Song> = playlistSongsResult(id).value
+
+    private val playlistRepository by lazy {
+        PlaylistRepository(
+            readCache = { key, maxAgeMs -> cache.read(key, maxAgeMs) },
+            writeCache = { key, data -> cache.write(key, data) },
+            refreshInBackground = { key, fetch ->
+                cacheFirst.refreshInBackground(key, fetch = fetch, encode = { songsToJson(it) })
+            },
+            todayCards = { todayCards() },
+            fetchPlaylistSongs = { id -> api.playlistSongs(id) },
+        )
     }
 
-    override suspend fun albumSongs(id: Long): List<Song>? =
-        cachedSongs("al:$id", allowEmpty = true) { api.albumSongs(id) }
+    override suspend fun playlistSongsResult(id: Long): MusicLoadResult<List<Song>> = playlistRepository.playlistSongsResult(id)
 
-    override suspend fun artistInfo(id: Long): ArtistInfo? {
-        val key = "artistinfo:$id"
-        cache.read(key, TTL_WEEK)?.let { json ->
-            return ArtistInfo(
-                id = id,
-                avatarUrl = json.optString("avatar").takeIf { it.isNotBlank() },
-                brief = json.optString("brief"),
-                desc = json.optString("desc")
-            )
-        }
-        val info = api.artistInfo(id) ?: return null
-        runCatching {
-            cache.write(
-                key,
-                JSONObject()
-                    .put("avatar", info.avatarUrl ?: "")
-                    .put("brief", info.brief)
-                    .put("desc", info.desc)
-            )
-        }
-        return info
-    }
+    override suspend fun albumSongs(id: Long): List<Song>? = cacheFirst.cachedSongs("al:$id", allowEmpty = true) { api.albumSongs(id) }
+
+    override suspend fun artistInfo(id: Long): ArtistInfo? = songDetailRepository.artistInfo(id)
 
     override suspend fun artistSongs(id: Long): List<Song> =
-        cachedSongs("artist:$id", ttlMs = TTL_WEEK) { api.artistSongs(id) } ?: emptyList()
+        cacheFirst.cachedSongs("artist:$id", ttlMs = TTL_WEEK) { api.artistSongs(id) } ?: emptyList()
 
-    override suspend fun todayCards(): List<Playlist> {
-        val kinds = st.todayKinds
-        val fallback = Fixtures.todayCards(kinds)
-        if (!st.loggedIn) return fallback
+    private val todayCardsRepository by lazy {
+        TodayCardsRepository(
+            state = st,
+            fetchDaily = { dailySongs() },
+            fetchPersonalPlaylists = { personalPlaylists() },
+            fetchNewReleases = { newReleases() },
+        )
+    }
 
-        val daily = dailySongs()
-        val mine = personalPlaylists()
-        val releases = newReleases()
-        // The "我喜欢的音乐" playlist is a real list; parse kind by specialType.
-        val liked = mine.firstOrNull { it.kind == PlaylistKind.Liked } ?: mine.firstOrNull()
-        val customs = mine.filter { it.kind != PlaylistKind.Liked }
-        val randomCustom = randomCustomCard?.takeIf { rc -> customs.any { it.id == rc.id } }
-            ?: (customs.randomOrNull() ?: liked)?.also { randomCustomCard = it }
-        val newSongs = releases.flatMap { it.songs }.distinctBy { it.id }
+    override suspend fun todayCards(): List<Playlist> = todayCardsRepository.todayCards()
 
-        fun pick(index: Int): Playlist? = customs.getOrNull(index) ?: customs.firstOrNull() ?: liked
+    override suspend fun songDetail(id: Long): Song? = songDetailResult(id).value
 
-        return kinds.map { kind ->
-            val card: Playlist? = when (kind) {
-                PlaylistKind.Daily -> Playlist(
-                    id = Fixtures.DAILY_CARD_ID,
-                    name = "每日推荐",
-                    subtitle = "根据你的口味生成 · ${daily.size} 首",
-                    coverUrl = daily.firstOrNull()?.coverUrl,
-                    songCount = daily.size,
-                    kind = kind,
-                    songs = daily
-                )
-                PlaylistKind.PrivateFm -> {
-                    // No dedicated FM endpoint that survives risk control; rotate the
-                    // daily list so the card still plays real, personal tracks.
-                    val fm = if (daily.size > 1) daily.drop(1) + daily.take(1) else daily
-                    Playlist(
-                        id = Fixtures.FM_CARD_ID,
-                        name = "私人 FM",
-                        subtitle = "私人漫游 · ${fm.size} 首",
-                        coverUrl = fm.firstOrNull()?.coverUrl,
-                        songCount = fm.size,
-                        kind = kind,
-                        songs = fm
+    override suspend fun songDetailResult(id: Long): MusicLoadResult<Song?> = songDetailRepository.songDetailResult(id)
+
+    override suspend fun lyric(id: Long): List<LyricLine> = lyricResult(id).value
+
+    private val lyricRepository by lazy {
+        LyricRepository(
+            cache = cache,
+            state = st,
+            fetchLyricResult = { id -> api.lyricResult(id) },
+            fetchLyric = { id -> api.lyric(id) },
+            appContext = appContext,
+            isForeignSong = { id -> isForeignSong(id) },
+            isLocalSong = { id ->
+                localLibrary.contains(id) ||
+                    st.currentSong?.let { it.id == id && it.platform == MusicPlatform.Local } == true
+            },
+            songForKrc = { id -> st.currentSong?.takeIf { it.id == id } ?: queue.firstOrNull { it.id == id } },
+            backgroundScope = scope,
+        )
+    }
+
+    override suspend fun lyricResult(id: Long): MusicLoadResult<List<LyricLine>> = lyricRepository.lyricResult(id)
+
+    private val songExtrasRepository by lazy {
+        SongExtrasRepository(
+            state = st,
+            isForeignSong = { id -> isForeignSong(id) },
+            readCache = { key, maxAgeMs -> cache.read(key, maxAgeMs) },
+            writeCache = { key, data -> cache.write(key, data) },
+            refreshCommentsInBackground = { key, fetch ->
+                cacheFirst.refreshInBackground(key, fetch = fetch, encode = { commentsToJson(it) })
+            },
+            fetchComments = { id -> api.comments(id) },
+            fetchAllComments = { id -> api.allComments(id) },
+            fetchQualities = { id -> api.songQualities(id) },
+        )
+    }
+
+    override suspend fun comments(id: Long): List<CommentItem> = songExtrasRepository.comments(id)
+
+    override suspend fun allComments(id: Long): List<CommentItem> = songExtrasRepository.allComments(id)
+
+    override suspend fun songQualities(id: Long): List<SongQuality> = songExtrasRepository.songQualities(id)
+
+    private val networkMonitor by lazy {
+        NetworkStateMonitor(appContext) {
+            scope.launch {
+                if (NetworkPolicy.shouldReschedulePrefetch(
+                        prefetchNext = st.prefetchNext,
+                        playing = st.playing,
+                        hasCurrentSong = st.currentSong != null,
                     )
+                ) {
+                    st.currentSong?.let { schedulePrefetchNext(it) }
                 }
-                PlaylistKind.Liked -> liked?.copy(
-                    kind = PlaylistKind.Liked,
-                    subtitle = "红心歌曲 · ${liked.songCount} 首"
-                )
-                PlaylistKind.Exclusive -> pick(1)?.copy(
-                    kind = PlaylistKind.Exclusive,
-                    subtitle = "共 ${pick(1)?.songCount ?: 0} 首"
-                )
-                PlaylistKind.Custom -> randomCustom?.let { rc ->
-                    rc.copy(
-                        kind = PlaylistKind.Custom,
-                        name = "随机个人歌单",
-                        subtitle = "随机自「${rc.name}」 · ${rc.songCount} 首"
-                    )
-                }
-                PlaylistKind.NewRelease -> Playlist(
-                    id = Fixtures.NEW_CARD_ID,
-                    name = "新歌速递",
-                    subtitle = "本周新上架 · ${newSongs.size} 首",
-                    coverUrl = newSongs.firstOrNull()?.coverUrl,
-                    songCount = newSongs.size,
-                    kind = kind,
-                    songs = newSongs
-                )
-            }
-            card ?: fallback.first { it.kind == kind }
-        }
-    }
-
-    override suspend fun songDetail(id: Long): Song? {
-        localSongs[id]?.let { return it }
-        st.currentSong?.takeIf { it.id == id && it.platform == MusicPlatform.Local }?.let { return it }
-        if (isForeignSong(id)) return null
-        val key = "song3:$id"
-        cache.read(key, TTL_WEEK)?.let { cached ->
-            refreshInBackground(key, fetch = { api.songDetail(id) }, encode = { songToJson(it) })
-            return songFromJson(cached)
-        }
-        val fresh = api.songDetail(id)
-        if (fresh != null) {
-            cache.write(key, songToJson(fresh))
-            return fresh
-        }
-        return cache.read(key)?.let { songFromJson(it) }
-    }
-
-    override suspend fun lyric(id: Long): List<LyricLine> {
-        // 非网易云歌曲没有歌词接口；拿合成 id 去问会拿到别人的歌词。
-        if (isForeignSong(id) || localSongs.containsKey(id) ||
-            st.currentSong?.let { it.id == id && it.platform == MusicPlatform.Local } == true) return emptyList()
-        // v2 key: older entries carry neither translations nor karaoke timings.
-        val key = "lyric2:$id"
-        val wantWords = st.wordByWord
-        // A cached entry is usable unless the caller wants karaoke timings and this
-        // entry is known to lack them. "Known" has to include a recorded miss (`nw`):
-        // most songs have no yrc at all, so a plain "has words?" test would reject the
-        // cache forever and put a blocking network round trip in front of every visit.
-        cache.readWithAge(key, TTL_WEEK)?.let { (cached, age) ->
-            val value = lyricFromJson(cached)
-            val hasWords = value.any { it.words.isNotEmpty() }
-            val wordsProbedEmpty = cached.optBoolean("nw", false)
-            if (value.isNotEmpty() && (!wantWords || hasWords || wordsProbedEmpty)) {
-                // Revalidate by age instead of on every hit: the TTL already bounds how
-                // old an entry may be, so refreshing on each read was pure duplicate
-                // traffic. A plain-text entry is re-probed sooner because Netease
-                // usually attaches timings to a new song within days.
-                val refreshAfter = if (hasWords) TTL_WEEK / 2 else TTL_HOUR * 6
-                Log.d(
-                    "ASMusicLyric",
-                    "hit id=$id age=${age / 1000}s words=$hasWords nw=$wordsProbedEmpty" +
-                        if (age > refreshAfter) " revalidate" else ""
-                )
-                if (age > refreshAfter) refreshLyricInBackground(id)
-                return value
             }
         }
-        Log.d("ASMusicLyric", "fetch id=$id wantWords=$wantWords")
-        var fresh = api.lyric(id)
-        // No word-level timings from Netease: try the opt-in Kugou KRC source.
-        if (st.kugouKrcEnabled && (fresh.isNullOrEmpty() || fresh.none { it.words.isNotEmpty() })) {
-            val song = st.currentSong?.takeIf { it.id == id }
-                ?: queue.firstOrNull { it.id == id }
-            if (song != null) {
-                val krc = withContext(Dispatchers.IO) {
-                    runCatching {
-                        KugouKrc.lyrics(
-                            appContext,
-                            song.name,
-                            song.artist,
-                            song.durationMs,
-                            fresh.orEmpty()
-                        )
-                    }.getOrDefault(emptyList())
-                }
-                if (krc.isNotEmpty()) fresh = krc
-            }
-        }
-        if (!fresh.isNullOrEmpty()) {
-            cache.write(
-                key,
-                lyricToJson(
-                    fresh,
-                    wordsProbedEmpty = wantWords && fresh.none { it.words.isNotEmpty() }
-                )
-            )
-        }
-        cache.read(key)?.let { stale ->
-            val value = lyricFromJson(stale)
-            if (value.isNotEmpty()) return value
-        }
-        return fresh ?: Fixtures.lyric(id)
     }
 
-    /**
-     * Quiet re-fetch of a cached lyric. Never downgrades: a plain-text result will not
-     * overwrite an entry that already carries word timings.
-     */
-    private fun refreshLyricInBackground(id: Long) {
-        val key = "lyric2:$id"
-        scope.launch(Dispatchers.IO) {
-            val fresh = runCatching { api.lyric(id) }.getOrNull().orEmpty()
-            if (fresh.isEmpty()) return@launch
-            val hasWords = fresh.any { it.words.isNotEmpty() }
-            Log.d("ASMusicLyric", "revalidate id=$id words=$hasWords")
-            if (!hasWords) {
-                val cached = cache.read(key)?.let { lyricFromJson(it) }.orEmpty()
-                if (cached.any { it.words.isNotEmpty() }) return@launch
-            }
-            cache.write(
-                key,
-                lyricToJson(fresh, wordsProbedEmpty = st.wordByWord && !hasWords)
-            )
-        }
-    }
+    private fun isWifi(): Boolean = networkMonitor.isWifi()
 
-    override suspend fun comments(id: Long): List<CommentItem> {
-        if (isForeignSong(id)) return emptyList()
-        val key = "comments:$id"
-        cache.read(key, TTL_DAY)?.let { cached ->
-            val value = commentsFromJson(cached)
-            if (value.isNotEmpty()) {
-                refreshInBackground(key, fetch = { api.comments(id) }, encode = { commentsToJson(it) })
-                return value
-            }
-        }
-        val fresh = api.comments(id)
-        if (!fresh.isNullOrEmpty()) cache.write(key, commentsToJson(fresh))
-        cache.read(key)?.let { stale ->
-            val value = commentsFromJson(stale)
-            if (value.isNotEmpty()) return value
-        }
-        // 没有评论就是没有：不再回落到占位评论，否则新歌会显示几条不存在的热门评论。
-        return fresh.orEmpty()
-    }
+    /** Background prefetch only runs on unmetered networks (Wi-Fi / Ethernet / unmetered VPN). */
+    private fun isUnmeteredNetwork(): Boolean = networkMonitor.isUnmeteredNetwork()
 
-    override suspend fun allComments(id: Long): List<CommentItem> {
-        if (isForeignSong(id)) return emptyList()
-        val key = "allcomments2:$id"
-        cache.read(key, TTL_DAY)?.let { cached ->
-            val value = commentsFromJson(cached)
-            if (value.isNotEmpty()) return value
-        }
-        val fresh = api.allComments(id)
-        if (!fresh.isNullOrEmpty()) {
-            cache.write(key, commentsToJson(fresh))
-            return fresh
-        }
-        return comments(id)
-    }
+    private fun registerPrefetchNetworkCallback() = networkMonitor.registerPrefetchCallback()
 
-    override suspend fun songQualities(id: Long): List<SongQuality> {
-        if (isForeignSong(id)) return emptyList()
-        qualityCache[id]?.let {
-            st.availableQualities = it
-            return it
-        }
-        val list = runCatching { api.songQualities(id) }.getOrNull().orEmpty()
-        if (list.isNotEmpty()) qualityCache[id] = list
-        st.availableQualities = list
-        return list
-    }
+    private fun unregisterPrefetchNetworkCallback() = networkMonitor.unregisterPrefetchCallback()
 
-    private fun isWifi(): Boolean = runCatching {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return@runCatching true
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching true
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-    }.getOrDefault(true)
+    private fun defaultQualityLevel(): String = QualityPolicy.defaultLevel(isWifi(), st.wifiQuality, st.mobileQuality)
 
-    private fun targetQualityLevel(): String = st.qualityOverride
-        ?: if (isWifi()) st.wifiQuality else st.mobileQuality
+    private fun targetQualityLevel(): String = QualityPolicy.targetLevel(st.qualityOverride, isWifi(), st.wifiQuality, st.mobileQuality)
 
-    /**
-     * Pick the requested quality, falling back to the best playable option the
-     * account may use. The boolean is true only when the requested quality exists
-     * but is blocked by account permission (that is when the UI shows a toast).
-     */
-    private fun chooseQuality(
-        qualities: List<SongQuality>,
-        targetLevel: String
-    ): Pair<SongQuality?, Boolean> {
-        if (qualities.isEmpty()) return null to false
-        val targetRank = AudioQuality.from(targetLevel).rank
-        val target = qualities.firstOrNull { it.level == targetLevel }
-        if (target != null && target.playable) return target to false
-        val fallback = qualities
-            .filter { it.playable && it.rank <= targetRank }
-            .maxByOrNull { it.rank }
-            ?: qualities.filter { it.playable }.maxByOrNull { it.rank }
-        return fallback to (target != null)
-    }
-
-    override suspend fun songSocial(id: Long): SongSocial? {
-        if (isForeignSong(id)) return null
-        val key = "social:$id"
-        cache.read(key, TTL_DAY)?.let { cached ->
-            val value = socialFromJson(cached)
-            if (value != null) {
-                refreshInBackground(
+    private val socialProfileRepository by lazy {
+        SocialProfileRepository(
+            readCache = { key, maxAgeMs -> cache.read(key, maxAgeMs) },
+            writeCache = { key, data -> cache.write(key, data) },
+            refreshSocialInBackground = { key, fetch ->
+                cacheFirst.refreshInBackground(
                     key,
-                    fetch = { api.songSocial(id) },
+                    fetch = fetch,
                     encode = { socialToJson(it) },
-                    keepWhenEmpty = true
+                    keepWhenEmpty = true,
                 )
-                return value
-            }
-        }
-        val fresh = runCatching { api.songSocial(id) }.getOrNull()
-        if (fresh != null) {
-            cache.write(key, socialToJson(fresh))
-            return fresh
-        }
-        return cache.read(key)?.let { socialFromJson(it) }
+            },
+            refreshProfileInBackground = { key, fetch ->
+                cacheFirst.refreshInBackground(key, fetch = fetch, encode = { profileToJson(it) })
+            },
+            isForeignSong = { id -> isForeignSong(id) },
+            fetchSongSocial = { id -> api.songSocial(id) },
+            fetchProfile = { api.profile() },
+            onProfileResolved = { p -> rememberProfile(p) },
+        )
     }
 
-    override suspend fun stats(): PlayStats {
-        val local = withContext(Dispatchers.IO) { cache.localStats() }
-        val remote = remoteStats()
-        if (remote == null || remote.topSongs.isEmpty()) {
-            return local.copy(
-                note = if (!st.loggedIn) "本机统计 · 登录网易云后可同步账号榜单"
-                else "本机统计 · 仅统计在本应用内的播放"
-            )
-        }
-        return if (local.totalPlays > 0) {
-            local.copy(
-                topSongs = remote.topSongs,
-                topArtists = remote.topArtists.ifEmpty { local.topArtists },
-                note = "播放次数与时长来自本机 · 榜单来自网易云周榜",
-                local = true
-            )
-        } else {
-            remote.copy(
-                note = "数据来自网易云账号周榜 · 播放时长在播放后开始统计",
-                local = false
-            )
-        }
+    override suspend fun songSocial(id: Long): SongSocial? = socialProfileRepository.songSocial(id)
+
+    private val statsRepository by lazy {
+        StatsRepository(
+            localStats = { withContext(Dispatchers.IO) { cache.localStats() } },
+            remoteStats = { cacheFirst.remoteStats() },
+            loggedIn = { st.loggedIn },
+        )
     }
 
-    override suspend fun profile(): UserProfile? {
-        val key = "profile"
-        cache.read(key, TTL_HOUR)?.let { cached ->
-            refreshInBackground(key, fetch = { api.profile() }, encode = { profileToJson(it) })
-            profileFromJson(cached)?.let { return rememberProfile(it) }
-        }
-        val fresh = api.profile()
-        if (fresh != null) {
-            cache.write(key, profileToJson(fresh))
-            return rememberProfile(fresh)
-        }
-        cache.read(key)?.let { profileFromJson(it)?.let { p -> return rememberProfile(p) } }
-        return if (st.loggedIn) Fixtures.profile else null
-    }
+    override suspend fun stats(): PlayStats = statsRepository.stats()
+
+    override suspend fun profile(): UserProfile? = socialProfileRepository.profile()
 
     /** Keep the app-wide avatar / nickname in sync whenever the profile is resolved. */
     private fun rememberProfile(p: UserProfile): UserProfile {
@@ -1271,48 +780,30 @@ class MusicBridgeImpl(
         return p
     }
 
-    // 同一张图并发请求合并：列表里多行共用一张封面时，避免重复解码与重复下载。
-    private val imageInflight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<ImageBitmap?>>()
-
-    override suspend fun image(url: String, maxEdge: Int): ImageBitmap? {
-        val key = "$url@$maxEdge"
-        imageInflight[key]?.let { return it.await() }
-        val job = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { loadImage(url, maxEdge) }
-        val existing = imageInflight.putIfAbsent(key, job)
-        if (existing != null) {
-            job.cancel()
-            return existing.await()
-        }
-        job.start()
-        return try {
-            job.await()
-        } finally {
-            imageInflight.remove(key, job)
-        }
+    private val imageRepository by lazy {
+        ImageRepository(
+            scope = scope,
+            readCache = { url, maxEdge -> cache.image(url, maxEdge) },
+            writeCache = { url, bitmap -> cache.putImage(url, bitmap) },
+            fetchRemote = { url, maxEdge -> api.image(url, maxEdge) },
+        )
     }
 
-    private suspend fun loadImage(url: String, maxEdge: Int): ImageBitmap? {
-        // maxEdge 必须透传：否则列表行请求 128/256 px 也会走 512 的默认档，
-        // 内存里全是同一张图的大尺寸副本。
-        cache.image(url, maxEdge)?.let { return it }
-        val bitmap = api.image(url) ?: return null
-        return cache.putImage(url, bitmap)
-    }
+    override suspend fun image(
+        url: String,
+        maxEdge: Int,
+    ): ImageBitmap? = imageRepository.image(url, maxEdge)
 
-    override suspend fun coverPalette(url: String): List<Int>? = withContext(Dispatchers.IO) {
-        val bitmap = runCatching { image(url) }.getOrNull()?.asAndroidBitmap() ?: return@withContext null
-        CoverPalette.extract(bitmap, 4)
-    }
+    override suspend fun coverPalette(url: String): List<Int>? = imageRepository.coverPalette(url)
 
-    override fun shareLyricPoster(song: Song, line: String?, translation: String?) {
-        scope.launch {
-            val poster = withContext(Dispatchers.IO) {
-                val cover = song.coverUrl
-                    ?.let { runCatching { image(it) }.getOrNull() }
-                    ?.asAndroidBitmap()
-                val avatar = st.avatarUrl
-                    ?.let { runCatching { image(it) }.getOrNull() }
-                    ?.asAndroidBitmap()
+    private val posterShareLauncher: PosterShareLauncher by lazy {
+        PosterShareLauncher(
+            scope = scope,
+            loadImage = { url -> image(url)?.asAndroidBitmap() },
+            avatarUrl = { st.avatarUrl },
+            nickname = { st.nickname },
+            posterConfig = { st.posterConfig },
+            render = { song, line, translation, cover, avatar, nickname, config ->
                 LyricPoster.render(
                     songName = song.name,
                     artist = song.artist,
@@ -1321,139 +812,44 @@ class MusicBridgeImpl(
                     translation = translation,
                     cover = cover,
                     avatar = avatar,
-                    nickname = st.nickname,
-                    posterConfig = st.posterConfig
+                    nickname = nickname,
+                    posterConfig = config,
                 )
-            }
-            runCatching { sharePosterBitmap(poster) }
-                .onFailure { showToast("海报分享失败") }
-        }
-    }
-
-    /** Write the poster into the shared cache and hand it to the system share sheet. */
-    private fun sharePosterBitmap(bitmap: Bitmap) {
-        val dir = File(appContext.cacheDir, "share").apply { mkdirs() }
-        val file = File(dir, "lyric-poster-${System.currentTimeMillis()}.png")
-        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        val uri = FileProvider.getUriForFile(
-            appContext,
-            "${appContext.packageName}.fileprovider",
-            file
+            },
+            share = { poster -> posterSharer.sharePosterBitmap(poster) },
+            toast = { message -> showToast(message) },
         )
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            // The system share sheet reads the URI to build its thumbnail: it needs the
-            // grant as ClipData as well, otherwise the preview stays a placeholder.
-            clipData = android.content.ClipData.newRawUri("poster", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(send, "分享歌词海报").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        appContext.startActivity(chooser)
     }
 
-    // ---- cache helpers ----
-
-    private suspend fun cachedSongs(
-        key: String,
-        ttlMs: Long = TTL_WEEK,
-        allowEmpty: Boolean = false,
-        fetch: suspend () -> List<Song>?
-    ): List<Song>? {
-        cache.read(key, ttlMs)?.let { cached ->
-            val value = songsFromJson(cached)
-            if (value.isNotEmpty() || allowEmpty) {
-                refreshInBackground(
-                    key,
-                    fetch = { fetch() },
-                    encode = { songsToJson(it) },
-                    keepWhenEmpty = value.isNotEmpty()
-                )
-                return value
-            }
-        }
-        val fresh = fetch()
-        if (fresh != null && (fresh.isNotEmpty() || allowEmpty)) {
-            cache.write(key, songsToJson(fresh))
-            return fresh
-        }
-        // Network failed — serve whatever we had, even if it is past its TTL.
-        cache.read(key)?.let { stale ->
-            val value = songsFromJson(stale)
-            if (value.isNotEmpty() || allowEmpty) return value
-        }
-        return null
-    }
-
-    private suspend fun cachedPlaylists(
-        key: String,
-        fallback: List<Playlist>,
-        ttlMs: Long = TTL_SHORT,
-        fetch: suspend () -> List<Playlist>?
-    ): List<Playlist> {
-        cache.read(key, ttlMs)?.let { cached ->
-            val value = playlistsFromJson(cached)
-            if (value.isNotEmpty()) {
-                refreshInBackground(key, fetch = { fetch() }, encode = { playlistsToJson(it) })
-                return value
-            }
-        }
-        val fresh = fetch()
-        if (!fresh.isNullOrEmpty()) {
-            cache.write(key, playlistsToJson(fresh))
-            return fresh
-        }
-        cache.read(key)?.let { stale ->
-            val value = playlistsFromJson(stale)
-            if (value.isNotEmpty()) return value
-        }
-        return fallback
-    }
-
-    private suspend fun remoteStats(): PlayStats? {
-        val key = "stats"
-        cache.read(key, TTL_HOUR)?.let { cached ->
-            statsFromJson(cached)?.let { value ->
-                refreshInBackground(key, fetch = { api.stats() }, encode = { statsToJson(it) })
-                return value
-            }
-        }
-        val fresh = api.stats()
-        if (fresh != null) {
-            cache.write(key, statsToJson(fresh))
-            return fresh
-        }
-        return cache.read(key)?.let { statsFromJson(it) }
-    }
-
-    /**
-     * Return cached data immediately, then update the entry in the background so the
-     * next visit is fresh even though this one was instant.
-     */
-    private fun <T> refreshInBackground(
-        key: String,
-        fetch: suspend () -> T?,
-        encode: (T) -> JSONObject,
-        keepWhenEmpty: Boolean = false
+    override fun shareLyricPoster(
+        song: Song,
+        line: String?,
+        translation: String?,
     ) {
-        scope.launch(Dispatchers.IO) {
-            val fresh = runCatching { fetch() }.getOrNull() ?: return@launch
-            if (!keepWhenEmpty && fresh is List<*> && fresh.isEmpty()) return@launch
-            runCatching { cache.write(key, encode(fresh)) }
-        }
+        posterShareLauncher.shareLyricPoster(song, line, translation)
     }
 
-    // ---- 多平台扫码登录通道（M2/T2） ----
+    /** 海报落盘与系统分享 Intent 的构造都在 LyricPosterSharer 里。 */
+    private val posterSharer by lazy {
+        LyricPosterSharer(appContext) { intent -> appContext.startActivity(intent) }
+    }
+
+    // 缓存优先 / 后台静默刷新 / 失败回落旧缓存都在 CacheFirstLoader 里。
+    private val cacheFirst by lazy {
+        CacheFirstLoader(
+            cache = cache,
+            fetchStats = { api.stats() },
+            launchBackground = { block -> scope.launch(Dispatchers.IO) { block() } },
+        )
+    }
+
     private val neteaseChannel by lazy { NeteaseQrChannel(this) }
     private val qqChannel by lazy {
         NodeQrChannel(
             MusicPlatform.QQMusic,
             "http://127.0.0.1:32124",
             ::onPlatformConfirmed,
-            ::onPlatformLogout
+            ::onPlatformLogout,
         ) { ensureMusicApiReady(MusicPlatform.QQMusic) }
     }
     private val kugouChannel by lazy {
@@ -1461,15 +857,45 @@ class MusicBridgeImpl(
             MusicPlatform.Kugou,
             "http://127.0.0.1:32125",
             ::onPlatformConfirmed,
-            ::onPlatformLogout
+            ::onPlatformLogout,
         ) { ensureMusicApiReady(MusicPlatform.Kugou) }
     }
 
-    override fun loginChannel(platform: MusicPlatform): PlatformLoginChannel? = when (platform) {
-        MusicPlatform.Netease -> neteaseChannel
-        MusicPlatform.QQMusic -> qqChannel
-        MusicPlatform.Kugou -> kugouChannel
-        MusicPlatform.Local -> null
+    override fun loginChannel(platform: MusicPlatform): PlatformLoginChannel? =
+        when (platform) {
+            MusicPlatform.Netease -> neteaseChannel
+            MusicPlatform.QQMusic -> qqChannel
+            MusicPlatform.Kugou -> kugouChannel
+            MusicPlatform.Local -> null
+        }
+
+    /**
+     * 把本地保存的 QQ 凭据推回 Node 服务，并顺手刷新昵称/头像。
+     * 具体流程在 QqProfileSyncer 里。
+     */
+    private val qqProfileSyncer by lazy {
+        QqProfileSyncer(
+            readCookie = { config.cookieTx },
+            pushCookie = { cookie ->
+                NodeHttp.postJson(
+                    "http://127.0.0.1:32124/asmusic/restore",
+                    JSONObject().put("cookie", cookie).toString(),
+                )
+            },
+            fetchUser = { NodeHttp.get("http://127.0.0.1:32124/asmusic/user") },
+            currentAccount = { st.accountOf(MusicPlatform.QQMusic) },
+            saveAccount = { account -> upsertAccount(account) },
+        )
+    }
+
+    private val nodeReadiness by lazy {
+        NodeReadinessChecker(
+            ensureNode = { NodeRuntime.ensure(appContext) },
+            nodeLastError = { NodeRuntime.lastError },
+            fetchHealth = { NodeHttp.get("http://127.0.0.1:32123/health") },
+            syncQqProfile = { qqProfileSyncer.sync() },
+            delay = { ms -> delay(ms) },
+        )
     }
 
     /**
@@ -1478,215 +904,107 @@ class MusicBridgeImpl(
      * NodeRuntime.ensure 会顺带解压 music-api.zip；上游两个 HTTP 服务是异步启动的，
      * 所以这里继续轮询 /health，直到该平台变成 ready（down / missing 立即失败）。
      */
-    /**
-     * 把本地保存的 QQ 凭据推回 Node 服务，并顺手刷新昵称/头像。
-     *
-     * 背景：每次 bundle 版本升级都会重建 qq/ 目录，上游的 user-info.json 跟着清空，
-     * 于是「已登录但服务端不认」——表现为头像拿不到、搜索退化成匿名。
-     */
-    private suspend fun syncQqProfile() {
-        val cookie = config.cookieTx ?: return
-        val base = "http://127.0.0.1:32124"
-        val encoded = java.net.URLEncoder.encode(cookie, "UTF-8")
-        NodeHttp.getText(base + "/asmusic/restore?cookie=" + encoded)
-        val profile = NodeHttp.get(base + "/asmusic/user") ?: return
-        val nickname = profile.optString("nickname").takeIf { it.isNotBlank() }
-        val avatar = profile.optString("avatar").takeIf { it.isNotBlank() }
-        val current = st.accountOf(MusicPlatform.QQMusic) ?: return
-        if (!current.loggedIn) return
-        // 上游没有资料接口时昵称会退化成「QQ 音乐用户」；这里用刚拉到的真实资料覆盖它。
-        val nextNickname = nickname ?: current.nickname
-        val nextAvatar = avatar ?: current.avatarUrl
-        val nextUserId = current.userId.ifBlank { profile.optString("uin") }
-        if (nextNickname != current.nickname ||
-            nextAvatar != current.avatarUrl ||
-            nextUserId != current.userId
-        ) {
-            upsertAccount(
-                current.copy(
-                    nickname = nextNickname,
-                    avatarUrl = nextAvatar,
-                    userId = nextUserId
-                )
-            )
-        }
-    }
+    private suspend fun ensureMusicApiReady(platform: MusicPlatform): Boolean =
+        withContext(Dispatchers.IO) { nodeReadiness.awaitReady(platform) }
 
-    private suspend fun ensureMusicApiReady(platform: MusicPlatform): Boolean = withContext(Dispatchers.IO) {
-        if (!NodeRuntime.ensure(appContext)) {
-            Log.w("MusicBridgeImpl", "node runtime unavailable: " + NodeRuntime.lastError)
-            return@withContext false
-        }
-        repeat(40) {
-            val health = NodeHttp.get("http://127.0.0.1:32123/health")
-            val state = when (platform) {
-                MusicPlatform.QQMusic -> health?.optString("tx")
-                MusicPlatform.Kugou -> health?.optString("kg")
-                MusicPlatform.Netease, MusicPlatform.Local -> "ready"
-            }
-            when (state) {
-                "ready" -> {
-                    if (platform == MusicPlatform.QQMusic) runCatching { syncQqProfile() }
-                    return@withContext true
-                }
-                "down", "missing" -> return@withContext false
-            }
-            delay(500L)
-        }
-        false
+    private val platformAccountSession by lazy {
+        PlatformAccountSession(
+            saveCookieTx = { value -> config.cookieTx = value },
+            saveCookieKg = { value -> config.cookieKg = value },
+            upsertAccount = { account -> upsertAccount(account) },
+            logoutPlatform = { platform -> logoutPlatform(platform) },
+            notify = { message -> showToast(message) },
+            now = { System.currentTimeMillis() },
+        )
     }
 
     /** QQ / 酷狗 确认登录后的收尾：存凭据、写账号、提示。 */
-    private fun onPlatformConfirmed(platform: MusicPlatform, status: QrLoginStatus) {
-        when (platform) {
-            MusicPlatform.Netease, MusicPlatform.Local -> Unit
-            MusicPlatform.QQMusic -> config.cookieTx = status.credential
-            MusicPlatform.Kugou -> config.cookieKg = status.credential
-        }
-        upsertAccount(
-            PlatformAccount(
-                platform = platform,
-                loggedIn = true,
-                userId = status.userId,
-                nickname = status.nickname ?: (platform.label + " 用户"),
-                avatarUrl = status.avatarUrl,
-                lastLoginAt = System.currentTimeMillis()
-            )
-        )
-        showToast(platform.label + " 登录成功")
-    }
+    private fun onPlatformConfirmed(
+        platform: MusicPlatform,
+        status: QrLoginStatus,
+    ) = platformAccountSession.onConfirmed(platform, status)
 
-    private fun onPlatformLogout(platform: MusicPlatform) {
-        when (platform) {
-            MusicPlatform.Netease, MusicPlatform.Local -> Unit
-            MusicPlatform.QQMusic -> config.cookieTx = null
-            MusicPlatform.Kugou -> config.cookieKg = null
-        }
-        logoutPlatform(platform)
-        showToast("已退出 " + platform.label)
-    }
+    private fun onPlatformLogout(platform: MusicPlatform) = platformAccountSession.onLogout(platform)
 
-    // ---- 账号集合持久化（M2/T1） ----
-    /** 重启后恢复各平台账号；坏数据忽略，不影响启动。 */
-    private fun loadAccounts() {
-        val raw = config.accounts
-        if (raw.isBlank() || raw == "[]") return
-        runCatching {
-            val arr = JSONArray(raw)
-            val list = ArrayList<PlatformAccount>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val platform = MusicPlatform.fromId(o.optString("p")) ?: continue
-                list += PlatformAccount(
-                    platform = platform,
-                    loggedIn = o.optBoolean("in", false),
-                    userId = o.optString("u"),
-                    nickname = o.optString("n").takeIf { it.isNotBlank() },
-                    avatarUrl = o.optString("a").takeIf { it.isNotBlank() },
-                    lastLoginAt = o.optLong("t", 0L),
-                    participateInSearch = o.optBoolean("s", true)
-                )
-            }
-            if (list.isNotEmpty()) {
-                st.accounts = list
-                st.syncLegacyAccount()
-            }
-        }
-    }
+    // 恢复 / 序列化都在 AccountStore 里。
+    private val accountStore = AccountStore(config)
 
     override fun upsertAccount(account: PlatformAccount) {
         super.upsertAccount(account)
-        saveAccounts()
+        accountStore.save(st)
     }
-
-    private fun saveAccounts() {
-        val arr = JSONArray()
-        st.accounts.forEach { a ->
-            arr.put(
-                JSONObject()
-                    .put("p", a.platform.id)
-                    .put("in", a.loggedIn)
-                    .put("u", a.userId)
-                    .put("n", a.nickname ?: "")
-                    .put("a", a.avatarUrl ?: "")
-                    .put("t", a.lastLoginAt)
-                    .put("s", a.participateInSearch)
-            )
-        }
-        runCatching { config.accounts = arr.toString() }
-    }
-
-    // ---- QR login ----
 
     override suspend fun qrKey(): String? = api.qrKey()
+
     override suspend fun qrImage(key: String): ImageBitmap? = api.qrImage(key)
+
     override suspend fun qrCheck(key: String): QrStatus = api.qrCheck(key)
 
-    override suspend fun applyCookie(cookie: String) {
-        config.cookie = cleanCookie(cookie)
-        // Cached lists were fetched anonymously / for another account — drop them.
-        cache.clearData()
-        st.loggedIn = true
-        val profile = runCatching { api.profile() }.getOrNull()
-        st.nickname = profile?.nickname ?: "网易云用户"
-        st.avatarUrl = profile?.avatarUrl
-        if (profile == null) showToast("登录凭证未生效，请重新扫码")
-        upsertAccount(
-            PlatformAccount(
-                platform = MusicPlatform.Netease,
-                loggedIn = true,
-                userId = profile?.userId?.toString().orEmpty(),
-                nickname = profile?.nickname ?: "网易云用户",
-                avatarUrl = profile?.avatarUrl,
-                lastLoginAt = System.currentTimeMillis()
-            )
+    private val neteaseAccountSession by lazy {
+        NeteaseAccountSession(
+            saveCookie = { value -> config.cookie = value },
+            clearCache = { cache.clearData() },
+            fetchProfile = { api.profile() },
+            setLoggedIn = { value -> st.loggedIn = value },
+            setNickname = { value -> st.nickname = value },
+            setAvatarUrl = { value -> st.avatarUrl = value },
+            upsertAccount = { account -> upsertAccount(account) },
+            logoutPlatform = { platform -> logoutPlatform(platform) },
+            notify = { message -> showToast(message) },
+            refreshCacheInfo = { st.cacheInfo = withContext(Dispatchers.IO) { cache.info() } },
+            now = { System.currentTimeMillis() },
         )
-        st.cacheInfo = withContext(Dispatchers.IO) { cache.info() }
+    }
+
+    override suspend fun applyCookie(cookie: String) {
+        neteaseAccountSession.applyCookie(cookie)
+    }
+
+    private val qrRedeemSession by lazy {
+        QrRedeemSession(
+            readKey = { config.lastQrKey },
+            saveKey = { value -> config.lastQrKey = value },
+            checkQr = { key -> api.qrCheck(key) },
+            applyCookie = { cookie -> applyCookie(cookie) },
+        )
     }
 
     override fun rememberQrKey(key: String) {
-        config.lastQrKey = key
+        qrRedeemSession.remember(key)
     }
 
-    override suspend fun redeemQr(): Boolean {
-        val key = config.lastQrKey ?: return false
-        val status = runCatching { api.qrCheck(key) }.getOrNull() ?: return false
-        val cookie = status.cookie
-        if (!status.isSuccess || cookie == null) return false
-        applyCookie(cookie)
-        config.lastQrKey = null
-        return true
-    }
+    override suspend fun redeemQr(): Boolean = qrRedeemSession.redeem()
 
     override suspend fun logout() {
-        logoutPlatform(MusicPlatform.Netease)
-        config.cookie = null
-        cache.clearData()
-        st.loggedIn = false
-        st.nickname = null
-        st.avatarUrl = null
-        st.cacheInfo = withContext(Dispatchers.IO) { cache.info() }
+        neteaseAccountSession.logout()
     }
 
-    // ---- playback ----
-
     override fun play(song: Song) {
-        queue = listOf(song)
-        queueIndex = 0
+        cancelQualitySwitch()
+        val entry = QueueEntryPolicy.single(song)
+        queue = entry.queue
+        queueIndex = entry.index
+        queueController.reset(queue.size, queueIndex, st.playMode)
         start(song)
     }
 
-    override fun playFrom(songs: List<Song>, song: Song) {
+    override fun playFrom(
+        songs: List<Song>,
+        song: Song,
+    ) {
+        cancelQualitySwitch()
         leaveHeartModeForNewQueue()
-        val list = songs.ifEmpty { listOf(song) }
-        val index = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
         // Picking a song from a list always replaces the up-next queue, even when
         // that very song is already the loaded one.
-        queue = list
-        queueIndex = index
-        st.playQueue = list
-        st.queueIndex = index
-        if (st.currentSong?.id == song.id) {
+        val entry = QueueEntryPolicy.fromList(songs, song)
+        queue = entry.queue
+        queueIndex = entry.index
+        queueController.reset(queue.size, queueIndex, st.playMode)
+        st.playQueue = queue
+        st.queueIndex = queueIndex
+        persistPlaybackQueue()
+        refreshPlannedShuffleIndex()
+        if (QueueEntryPolicy.shouldResumeInsteadOfRestart(st.currentSong?.id, song.id)) {
             // Never restart a track that is already loaded: only resume when paused.
             if (!st.playing) player.toggle()
             return
@@ -1694,132 +1012,105 @@ class MusicBridgeImpl(
         start(song)
     }
 
-    private fun start(song: Song) {
-        // Switching songs must cut the previous stream at once. Otherwise track A
-        // keeps playing until B's URL is resolved, and only then gets interrupted.
-        player.stopNow()
-        st.currentSong = song
-        runCatching {
-            config.lastSongJson = songToJson(song).toString()
-            config.lastSongPosMs = 0L
-        }
-        st.durationMs = song.durationMs
-        st.positionMs = 0
-        st.playing = true
-        st.playQueue = queue
-        st.queueIndex = queueIndex
-        pendingSeekMs = null
-        // Keep the local play log / recent list in sync for the stats page, and warm
-        // the cache for this song so its detail page opens instantly next time.
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                cache.recordPlay(song)
-                runCatching { prefetch(song) }
-            }
-            st.recentSongs = withContext(Dispatchers.IO) { cache.recentSongs(20) }
-        }
-        val token = ++playToken
-        scope.launch {
-            val localUri = localPlaybackUri(song)
-            if (token != playToken) return@launch
-            if (localUri != null) {
-                st.currentQuality = null
-                player.playLocal(song, localUri)
-                pendingSeekMs?.let { player.seek(it) }
-                pendingSeekMs = null
-                return@launch
-            }
-            if (song.platform == MusicPlatform.Local) {
+    private val playbackStarter: PlaybackStarter by lazy {
+        PlaybackStarter(
+            scope = scope,
+            output =
+                object : PlaybackOutput {
+                    override fun stopNow() = player.stopNow()
+
+                    override fun playLocal(
+                        song: Song,
+                        uri: String,
+                    ) = player.playLocal(song, uri)
+
+                    override fun playCached(
+                        song: Song,
+                        quality: String,
+                    ) = player.playCached(song, quality)
+
+                    override fun playUrl(
+                        song: Song,
+                        url: String,
+                        quality: String,
+                    ) = player.playUrl(song, url, quality)
+
+                    override fun seek(ms: Long) = player.seek(ms)
+
+                    override suspend fun hasCompleteCache(
+                        songId: Long,
+                        quality: String,
+                        sizeBytes: Long,
+                    ): Boolean = player.hasCompleteCache(songId, quality, sizeBytes)
+
+                    override suspend fun prefetchToCache(
+                        songId: Long,
+                        quality: String,
+                        url: String,
+                    ) = player.prefetchToCache(songId, quality, url)
+                },
+            cancelQualitySwitch = { cancelQualitySwitch() },
+            cancelPlayJob = { playJob?.cancel() },
+            cancelPrefetch = { prefetchScheduler.cancel() },
+            setPlayJob = { playJob = it },
+            nextToken = { ++playToken },
+            currentToken = { playToken },
+            beginProgressSession = { song -> persistPlayProgress(playSession.begin(song)) },
+            markStarted = { song ->
+                st.currentSong = song
+                st.durationMs = song.durationMs
+                st.positionMs = 0
+                st.playing = true
+                writeCurrentPlayback()
+                st.playQueue = queue
+                st.queueIndex = queueIndex
+                persistPlaybackQueue()
+                refreshPlannedShuffleIndex()
+            },
+            clearPendingSeek = { pendingSeekMs = null },
+            takePendingSeek = { pendingSeekMs.also { pendingSeekMs = null } },
+            prefetchSong = { song -> prefetch(song) },
+            localPlaybackUri = { song -> localPlaybackUri(song) },
+            targetQuality = { targetQualityLevel() },
+            beforeResolve = { song -> st.removeDownloadedKey(song.platformKey) },
+            resolveUrl = { song -> resolveUrl(song) },
+            shouldWaitForCache = { st.waitForCache },
+            failureMessage = { song -> OfficialStreamPolicy.failureMessage(song.platform) },
+            onPlaybackUnavailable = { message ->
                 st.playing = false
-                showToast("无法读取本地歌曲，请重新扫描音乐库")
-                return@launch
-            }
-            st.downloadedSongKeys = st.downloadedSongKeys - song.platformKey
-            val t0 = System.currentTimeMillis()
-            val quality = targetQualityLevel()
-            val cached = withContext(Dispatchers.IO) {
-                player.hasCompleteCache(song.id, quality, song.sizeBytes) &&
-                    player.hasCachedUrl(song.id, quality)
-            }
-            if (token != playToken) return@launch
-            timingLog("start song=${song.id} cacheCheck=${System.currentTimeMillis() - t0}ms cached=$cached")
-            if (cached) {
-                // Avoid resolving a fresh signed URL just to replay a fully cached
-                // song. Media3 reads all bytes from the cache.
-                player.playCached(song, quality)
-                pendingSeekMs?.let { ms ->
-                    player.seek(ms)
-                    pendingSeekMs = null
-                }
-                return@launch
-            }
-            val tResolveStart = System.currentTimeMillis()
-            val url = withContext(Dispatchers.IO) { resolveUrl(song) }
-            timingLog("start song=${song.id} resolve=${System.currentTimeMillis() - tResolveStart}ms url=${if (url.isNullOrBlank()) "null" else "ok"}")
-            if (token != playToken) return@launch
-            if (url.isNullOrBlank()) {
-                st.playing = false
-                showToast("JS 音源无法播放：请确认已导入并启用可用音源")
-            } else {
-                if (st.waitForCache) {
-                    // Buffer the whole track first so progress never jumps because of
-                    // a half-filled stream buffer.
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            withTimeoutOrNull(20_000) {
-                                player.prefetchToCache(song.id, quality, url)
-                            }
-                        }
-                    }
-                    if (token != playToken) return@launch
-                }
-                player.playUrl(song, url, quality)
-                if (st.prefetchNext) {
-                    scope.launch(Dispatchers.IO) { runCatching { prefetchNextTrack(song) } }
-                }
-                // A seek may have arrived while the URL was still resolving
-                // (e.g. tapping a lyric card of a song that was not playing yet).
-                pendingSeekMs?.let { ms ->
-                    player.seek(ms)
-                    pendingSeekMs = null
-                }
-            }
-        }
+                showToast(message)
+            },
+            onStreamPlayed = { song -> schedulePrefetchNext(song) },
+            timingLog = { line -> timingLog(line) },
+        )
     }
 
-    /** 池子少于 2 首时，按刚播放的歌曲再补一批推荐（异步，不阻塞播放）。 */
-    private fun refillHeartPool(direct: NeteaseDirect, songId: Long) {
-        if (heartPool.size >= 2) return
-        scope.launch {
-            val list = runCatching { direct.heartRecommend(songId) }.getOrNull().orEmpty()
-            list.filter { candidate ->
-                queue.none { it.id == candidate.id } && heartPool.none { it.id == candidate.id }
-            }.forEach { heartPool.addLast(it) }
-        }
+    private fun start(song: Song) {
+        playbackStarter.start(song)
+    }
+
+    private val queueNavigator: QueueNavigator by lazy {
+        QueueNavigator(
+            controller = queueController,
+            queue = { queue },
+            queueIndex = { queueIndex },
+            heartMode = { st.heartMode },
+            pollHeartNext = { heartModeSession.poll() },
+            refillHeart = { refillHeartStream() },
+            rememberPlayed = { id -> rememberPlayed(id) },
+            setQueueIndex = { queueIndex = it },
+            start = { song -> start(song) },
+            playMode = { st.playMode },
+            persistMode = { mode -> config.playMode = mode.name },
+            applyMode = { mode -> st.playMode = mode },
+            setPlannedShuffleIndex = { plannedShuffleIndex = it },
+            refreshPlannedShuffle = { refreshPlannedShuffleIndex() },
+            writeSnapshot = { writeCurrentPlayback() },
+        )
     }
 
     override fun next() {
-        if (st.heartMode) {
-            val nextSong = heartStream.removeFirstOrNull()
-            if (nextSong != null) {
-                rememberPlayed(nextSong.id)
-                start(nextSong)
-                refillHeartStream()
-                scope.launch(Dispatchers.IO) {
-                    heartStream.firstOrNull()?.let { runCatching { prefetchSongCache(it) } }
-                }
-                return
-            }
-            // 窗口空了：先补一次，补不到就回落到普通队列。
-            refillHeartStream()
-            heartStream.removeFirstOrNull()?.let {
-                rememberPlayed(it.id)
-                start(it)
-                return
-            }
-        }
-        if (queue.size <= 1) return
-        advanceQueue()
+        queueNavigator.next()
     }
 
     private fun rememberPlayed(id: Long) {
@@ -1833,21 +1124,16 @@ class MusicBridgeImpl(
             showToast("需要登录网易云才能使用心动模式")
             return
         }
-        heartSavedQueue = queue
-        heartSavedIndex = queueIndex
+        heartModeSession.begin(queue, queueIndex)
+        heartFillPreferLiked = false
         st.heartMode = true
         st.heartModeFromHome = fromHome
-        st.heartRecommendedIds = emptySet()
-        heartStream.clear()
+        st.clearHeartRecommended()
         scope.launch {
             fillHeartStream(5)
-            heartStream.removeFirstOrNull()?.let { first ->
+            heartModeSession.poll()?.let { first ->
                 rememberPlayed(first.id)
                 start(first)
-            }
-            // 只预取心动流的下一首，绝不批量缓存整个池子。
-            heartStream.firstOrNull()?.let { next ->
-                withContext(Dispatchers.IO) { runCatching { prefetchSongCache(next) } }
             }
         }
     }
@@ -1857,31 +1143,62 @@ class MusicBridgeImpl(
         if (st.heartModeFromHome) return
         st.heartMode = false
         st.heartModeFromHome = false
-        st.heartRecommendedIds = emptySet()
-        heartStream.clear()
-        heartPool.clear()
-        val saved = heartSavedQueue
-        heartSavedQueue = null
-        if (!saved.isNullOrEmpty()) {
-            queue = saved
-            queueIndex = heartSavedIndex.coerceIn(0, saved.lastIndex)
+        st.clearHeartRecommended()
+        val restored = heartModeSession.restore()
+        if (restored != null) {
+            queue = restored.queue
+            queueIndex = restored.index
+            queueController.reset(queue.size, queueIndex, st.playMode)
             st.playQueue = queue
             st.queueIndex = queueIndex
+            refreshPlannedShuffleIndex()
+        }
+        writeCurrentPlayback()
+    }
+
+    /**
+     * 补窗口：按网易云官方「心动模式」的描述，让红心老歌与算法新歌交替出现。
+     * 新歌来自心动推荐接口，老歌来自「我喜欢的音乐」；任一侧暂时没有候选时回退到另一侧。
+     */
+    private suspend fun fillHeartStream(target: Int) {
+        while (heartModeSession.needsFill(target)) {
+            val pick =
+                if (heartFillPreferLiked) {
+                    nextLikedOldSong() ?: nextRecommended()
+                } else {
+                    nextRecommended() ?: nextLikedOldSong()
+                } ?: break
+            heartFillPreferLiked = !heartFillPreferLiked
+            heartModeSession.offer(pick)
         }
     }
 
-    /** 补窗口：完全使用网易云心动推荐（不做本地老歌挑选）。 */
-    private suspend fun fillHeartStream(target: Int) {
-        while (heartStream.size < target) {
-            val pick = nextRecommended() ?: break
-            heartStream.addLast(pick)
+    private var heartFillPreferLiked = false
+    private var heartPoolLikedOffset = 0
+
+    private suspend fun nextLikedOldSong(): Song? {
+        val liked = likedPlaylistSongs()
+        if (liked.isEmpty()) return null
+        val size = liked.size
+        for (step in 0 until size) {
+            val index = (heartPoolLikedOffset + step) % size
+            val song = liked[index]
+            if (song.id != st.currentSong?.id &&
+                song.id !in recentPlayed &&
+                !heartModeSession.streamContains(song.id)
+            ) {
+                heartPoolLikedOffset = (index + 1) % size
+                st.addHeartRecommended(song.id)
+                return song
+            }
         }
+        return null
     }
 
     private fun refillHeartStream() {
         if (!st.heartMode) return
         // 窗口已满就不要每次切歌都起协程/打网络，避免持续的后台活动。
-        if (heartStream.size >= 5) return
+        if (!heartModeSession.needsFill(5)) return
         scope.launch { fillHeartStream(5) }
     }
 
@@ -1889,20 +1206,22 @@ class MusicBridgeImpl(
 
     private suspend fun nextRecommended(): Song? {
         // 首页卡片进入时还没有播放中的歌曲：用红心歌单/今日推荐里的一首当种子。
-        val seed = st.currentSong?.id
-            ?: heartStream.lastOrNull()?.id
-            ?: heartPool.firstOrNull()?.id
-            ?: likedSongsCache.firstOrNull()?.id
-            ?: runCatching { api.dailySongs()?.firstOrNull()?.id }.getOrNull()
-            ?: return null
+        val seed =
+            st.currentSong?.id
+                ?: heartModeSession.streamTailId()
+                ?: heartModeSession.pool.firstOrNull()?.id
+                ?: likedSongsCache.firstOrNull()?.id
+                ?: runCatching { api.dailySongs()?.firstOrNull()?.id }.getOrNull()
+                ?: return null
         val direct = api as? NeteaseDirect ?: return null
         val list = runCatching { direct.heartRecommend(seed) }.getOrNull().orEmpty()
-        val pick = list.firstOrNull { song ->
-            song.id !in recentPlayed &&
-                heartStream.none { it.id == song.id } &&
-                st.currentSong?.id != song.id
-        } ?: return null
-        st.heartRecommendedIds = st.heartRecommendedIds + pick.id
+        val pick =
+            list.firstOrNull { song ->
+                song.id !in recentPlayed &&
+                    !heartModeSession.streamContains(song.id) &&
+                    st.currentSong?.id != song.id
+            } ?: return null
+        st.addHeartRecommended(pick.id)
         return pick
     }
 
@@ -1919,7 +1238,7 @@ class MusicBridgeImpl(
             likedSongsCache = songs
             likedSongsAt = now
             // 红心状态以云端为准：把这些 id 设为已喜欢，界面心形才是实心。
-            st.likedIds = st.likedIds + songs.map { it.id }
+            st.addLikedIds(songs.map { it.id })
         }
         return likedSongsCache
     }
@@ -1929,64 +1248,67 @@ class MusicBridgeImpl(
         if (!st.heartMode) return
         st.heartMode = false
         st.heartModeFromHome = false
-        st.heartRecommendedIds = emptySet()
-        heartStream.clear()
-        heartSavedQueue = null
-    }
-
-    private fun advanceQueue() {
-        if (queue.size <= 1) return
-        queueIndex = if (st.playMode == PlayMode.Shuffle) {
-            // Shuffle stays inside the current queue and never repeats the same song twice.
-            var candidate = queueIndex
-            while (candidate == queueIndex) candidate = queue.indices.random()
-            candidate
-        } else {
-            (queueIndex + 1) % queue.size
-        }
-        start(queue[queueIndex])
+        st.clearHeartRecommended()
+        heartModeSession.leaveForNewQueue()
     }
 
     override fun previous() {
-        if (queue.size <= 1) return
-        queueIndex = (queueIndex - 1 + queue.size) % queue.size
-        start(queue[queueIndex])
+        queueNavigator.previous()
     }
 
     override fun playQueueIndex(index: Int) {
-        if (index !in queue.indices) return
-        queueIndex = index
-        start(queue[index])
+        queueNavigator.playAt(index)
+    }
+
+    override fun moveQueueItem(
+        from: Int,
+        to: Int,
+    ) {
+        val result = QueueReorderPolicy.move(queue, queueIndex, from, to) ?: return
+        queue = result.queue
+        queueIndex = result.index
+        queueController.reset(queue.size, queueIndex, st.playMode)
+        st.playQueue = queue
+        st.queueIndex = queueIndex
+        persistPlaybackQueue()
+        refreshPlannedShuffleIndex()
     }
 
     override fun setPlayMode(mode: PlayMode) {
-        config.playMode = mode.name
-        st.playMode = mode
+        queueNavigator.setPlayMode(mode)
+    }
+
+    private val qualitySwitcher: PlaybackQualitySwitcher by lazy {
+        PlaybackQualitySwitcher(
+            scope = scope,
+            gate = qualitySwitchGate,
+            currentSong = { st.currentSong },
+            downloadedKeys = { st.downloadedSongKeys },
+            defaultQuality = { defaultQualityLevel() },
+            resolveStream = { song, requested -> resolveStream(song, requested) },
+            currentPositionMs = { st.positionMs },
+            isPlaying = { st.playing },
+            playUrl = { song, url, quality, autoPlay, startPositionMs ->
+                player.playUrl(song, url, quality, autoPlay = autoPlay, startPositionMs = startPositionMs)
+            },
+            applyResult = { qualityOverride, quality, positionMs, playing ->
+                st.qualityOverride = qualityOverride
+                st.currentQuality = quality
+                st.positionMs = positionMs
+                st.playing = playing
+            },
+            writeSnapshot = { writeCurrentPlayback() },
+            toast = { message -> showToast(message) },
+            failureMessage = { platform -> OfficialStreamPolicy.qualityFailureMessage(platform) },
+        )
+    }
+
+    private fun cancelQualitySwitch() {
+        qualitySwitcher.cancel()
     }
 
     override fun setPlaybackQuality(level: String?) {
-        val song = st.currentSong ?: return
-        if (song.platform == MusicPlatform.Local || song.platformKey in st.downloadedSongKeys) {
-            showToast("本地文件使用保存时的音质")
-            return
-        }
-        st.qualityOverride = level
-        val position = st.positionMs
-        val wasPlaying = st.playing
-        scope.launch {
-            val url = resolveUrl(song)
-            if (url.isNullOrBlank()) {
-                showToast("JS 音源无法解析当前音质")
-                return@launch
-            }
-            player.playUrl(song, url, targetQualityLevel())
-            player.seek(position)
-            st.positionMs = position
-            if (!wasPlaying) {
-                player.pause()
-                st.playing = false
-            }
-        }
+        qualitySwitcher.request(level)
     }
 
     override fun setWifiQuality(level: String) {
@@ -2027,28 +1349,23 @@ class MusicBridgeImpl(
         st.fluidDark = value.coerceIn(0f, 1f)
     }
 
-    override suspend fun selfCheck(): List<SelfCheckItem> = withContext(Dispatchers.IO) {
-        checkRuntime()
+    private val sourceScriptWriter by lazy {
+        SourceScriptWriter(File(appContext.filesDir, "node_sources"))
     }
 
-    override suspend fun selfRepair(): List<SelfCheckItem> = withContext(Dispatchers.IO) {
-        scriptUrlCache.clear()
-        NodeProcess.stop()
-        rewriteSources()
-        NodeRuntime.restart(appContext)
-        checkRuntime()
+    private val sourceSelfCheck by lazy {
+        SourceSelfCheckController(
+            clearUrlCache = { scriptUrlCache.clear() },
+            stopNode = { NodeProcess.stop() },
+            rewriteSources = { sourceScriptWriter.rewrite(config.scripts) },
+            restartNode = { NodeRuntime.restart(appContext) },
+            check = { checkRuntime() },
+        )
     }
 
-    private fun rewriteSources() {
-        val directory = File(appContext.filesDir, "node_sources").apply { mkdirs() }
-        config.scripts.filter { it.enabled }.forEach { script ->
-            val safe = script.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
-            val file = File(directory, "$safe.js")
-            if (!file.exists() || file.readText() != script.content) {
-                file.writeText(script.content)
-            }
-        }
-    }
+    override suspend fun selfCheck(): List<SelfCheckItem> = sourceSelfCheck.selfCheck()
+
+    override suspend fun selfRepair(): List<SelfCheckItem> = sourceSelfCheck.selfRepair()
 
     /**
      * 软件全面自检：逐项跑真实检查（会发网络请求、会启动 Node），供用户手动触发。
@@ -2058,326 +1375,157 @@ class MusicBridgeImpl(
      * 缓存与存储，结果可以复制出来贴给开发者。所以每一条的 detail 都带上具体数值
      * （版本号、耗时、路径、字节数），而不是一句「正常」。
      */
-    override suspend fun fullSelfCheck(): List<SelfCheckItem> = withContext(Dispatchers.IO) {
-        val items = mutableListOf<SelfCheckItem>()
 
-        fun add(
-            group: String,
-            label: String,
-            level: SelfCheckLevel,
-            detail: String
-        ) {
-            items += SelfCheckItem(label, level == SelfCheckLevel.Pass, detail, level, group)
-        }
-        fun ok(group: String, label: String, detail: String) =
-            add(group, label, SelfCheckLevel.Pass, detail)
-        fun warn(group: String, label: String, detail: String) =
-            add(group, label, SelfCheckLevel.Warn, detail)
-        fun fail(group: String, label: String, detail: String) =
-            add(group, label, SelfCheckLevel.Fail, detail)
-
-        // ---------------- 运行环境 ----------------
-        val versionName = BuildConfig.VERSION_NAME
-        val versionCode = BuildConfig.VERSION_CODE
-        ok("运行环境", "应用版本", "$versionName ($versionCode)")
-
-        val sdk = Build.VERSION.SDK_INT
-        ok(
-            "运行环境", "系统版本",
-            "Android ${Build.VERSION.RELEASE} · API $sdk · ${Build.MANUFACTURER} ${Build.MODEL}"
-        )
-
-        // jniLibs 只有 arm64-v8a 一份；x86 模拟器上 Node 必然不可用，先把原因写清楚。
-        val arm64 = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
-        if (arm64) {
-            ok("运行环境", "CPU 架构", Build.SUPPORTED_ABIS.joinToString(" / "))
-        } else {
-            warn(
-                "运行环境", "CPU 架构",
-                "${Build.SUPPORTED_ABIS.joinToString(" / ")} · 未提供 arm64-v8a，Node 音源不可用"
-            )
-        }
-
-        val runtime = Runtime.getRuntime()
-        val heapMaxMb = runtime.maxMemory() / 1024 / 1024
-        val heapUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024
-        val heapRatio = if (heapMaxMb > 0) heapUsedMb * 100 / heapMaxMb else 0
-        val heapDetail = "已用 ${heapUsedMb}MB / 上限 ${heapMaxMb}MB（$heapRatio%）"
-        if (heapRatio >= 85) warn("运行环境", "堆内存", "$heapDetail · 接近上限，可能被系统回收")
-        else ok("运行环境", "堆内存", heapDetail)
-
-        // ---------------- 网络与接口 ----------------
-        val host = if (config.directMode) "music.163.com" else {
-            config.serverUrl.removePrefix("https://").removePrefix("http://").substringBefore('/')
-        }
-        val hostLabel = if (config.directMode) "music.163.com" else "代理 $host"
-        val probeStart = System.currentTimeMillis()
-        val hostOk = runCatching {
-            probeHttp.newCall(
-                Request.Builder()
-                    .url(
-                        if (config.directMode) "https://music.163.com/"
-                        else config.serverUrl.ifBlank { "http://127.0.0.1/" }
-                    )
-                    .get()
-                    .build()
-            ).execute().use { it.isSuccessful || it.code in 300..499 }
-        }.getOrDefault(false)
-        val probeMs = System.currentTimeMillis() - probeStart
-        if (hostOk) ok("网络与接口", "域名连通", "$hostLabel · ${probeMs}ms")
-        else fail("网络与接口", "域名连通", "$hostLabel 不可达（${probeMs}ms）")
-
-        val apiStart = System.currentTimeMillis()
-        val probeSong = runCatching { api.songDetail(186016L) }.getOrNull()
-        val apiMs = System.currentTimeMillis() - apiStart
-        if (probeSong != null) {
-            ok(
-                "网络与接口", "网易云接口",
-                "${if (config.directMode) "直连" else "代理"} · ${probeSong.name} · ${apiMs}ms"
-            )
-        } else {
-            fail("网络与接口", "网易云接口", "song/detail 无返回（${apiMs}ms），接口可能被限制")
-        }
-
-        if (config.cookie.isNullOrBlank()) {
-            warn("网络与接口", "账号状态", "未登录 · 仅能匿名搜索与试听")
-        } else {
-            val profileStart = System.currentTimeMillis()
-            val profile = runCatching { api.profile() }.getOrNull()
-            val profileMs = System.currentTimeMillis() - profileStart
-            if (profile != null) {
-                ok("网络与接口", "账号状态", "${profile.nickname} · cookie 有效 · ${profileMs}ms")
-            } else {
-                fail("网络与接口", "账号状态", "cookie 已失效，请重新扫码登录")
-            }
-        }
-
-        // ---------------- 平台账号（M5/T12） ----------------
-        val loggedPlatforms = st.accounts.filter { it.loggedIn }
-        if (loggedPlatforms.isEmpty()) {
-            warn("平台账号", "QQ / 酷狗", "未登录 · 聚合搜索里只能匿名检索")
-        } else {
-            loggedPlatforms.forEach { account ->
-                ok(
-                    "平台账号",
-                    account.platform.label,
-                    (account.nickname ?: "已登录") + " · 凭据已保存"
+    private val fullSelfCheckRunner by lazy {
+        FullSelfCheckRunner(
+            runtimeInfo = {
+                val runtime = Runtime.getRuntime()
+                FullSelfCheckRunner.RuntimeInfo(
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    release = Build.VERSION.RELEASE,
+                    manufacturer = Build.MANUFACTURER,
+                    model = Build.MODEL,
+                    supportedAbis = Build.SUPPORTED_ABIS.toList(),
+                    heapUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024,
+                    heapMaxMb = runtime.maxMemory() / 1024 / 1024,
                 )
-            }
-        }
-        // 内置 Node 服务：播放取流与 QQ / 酷狗 接口都依赖它，因此单独列一行。
-        val nodeHealth = runCatching {
-            val connection = java.net.URL("http://127.0.0.1:32123/health").openConnection()
-                as java.net.HttpURLConnection
-            connection.connectTimeout = 800
-            connection.readTimeout = 800
-            connection.inputStream.bufferedReader().use { it.readText() }
-        }.getOrNull()
-        if (nodeHealth == null) {
-            warn("平台账号", "内置服务", "未启动 · 播放或进入账号页后会自动拉起")
-        } else {
-            val healthJson = runCatching { JSONObject(nodeHealth) }.getOrNull()
-            val tx = healthJson?.optString("tx") ?: "?"
-            val kg = healthJson?.optString("kg") ?: "?"
-            ok("平台账号", "内置服务", "QQ=" + tx + " · 酷狗=" + kg)
-        }
-
-        // ---------------- 播放内核 ----------------
-        // 注意：这里在 IO 线程上跑，不能碰 ExoPlayer 的状态（必须在其 looper 线程读，
-        // 否则抛 IllegalStateException，只能拿到 -1）。只取实例是否存在 + MusicState
-        // 里已经同步好的快照。
-        val current = st.currentSong
-        val positionText = run {
-            fun fmt(ms: Long): String {
-                val total = (ms / 1000).coerceAtLeast(0)
-                return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
-            }
-            if (current == null) "空闲"
-            else if (st.playing) "播放中 ${fmt(st.positionMs)} / ${fmt(st.durationMs)}"
-            else "已暂停"
-        }
-        val trackText = current?.let { "${it.name} - ${it.artist}" } ?: "当前无歌曲"
-        ok("播放内核", "播放器实例", "ExoPlayer 已创建 · $positionText")
-        ok("播放内核", "当前曲目", "$trackText · 队列 ${queue.size} 首")
-        ok("播放内核", "解析缓存", "${scriptUrlCache.size} 条待用链接（按歌曲+音质缓存 5 分钟）")
-
-        // ---------------- Node 运行时（音源） ----------------
-        val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
-        listOf("libnode.so", "libnode_exec.so", "libc++_shared.so").forEach { name ->
-            val file = File(nativeDir, name)
-            if (file.exists()) {
-                // 只报大小：完整路径长达三行，会把这个页面撑成两屏。
-                // 小于 1 MB 用 KB，否则那 4.5 KB 的壳会显示成 "0.0 MB"。
-                val size = file.length()
-                val label = if (size < 1024 * 1024) "${(size + 1023) / 1024} KB"
-                else String.format("%.1f MB", size / 1024.0 / 1024.0)
-                ok("Node 运行时", name, label)
-            } else {
-                fail("Node 运行时", name, "缺失 · 需要重新安装带 jniLibs 的完整包")
-            }
-        }
-
-        val nodeStart = System.currentTimeMillis()
-        val nodeOk = NodeRuntime.ensure(appContext)
-        val nodeMs = System.currentTimeMillis() - nodeStart
-        if (nodeOk) {
-            ok("Node 运行时", "解析服务", "127.0.0.1:32123 健康 · ${nodeMs}ms")
-        } else {
-            fail(
-                "Node 运行时", "解析服务",
-                NodeRuntime.lastError ?: "端口 32123 无响应（${nodeMs}ms）"
-            )
-        }
-
-        // ---------------- 音源与歌词源 ----------------
-        val enabledScripts = config.scripts.filter { it.enabled }
-        val sourcesDir = File(appContext.filesDir, "node_sources")
-        val missing = enabledScripts.count { script ->
-            val safe = script.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
-            !File(sourcesDir, "$safe.js").exists()
-        }
-        if (enabledScripts.isEmpty()) {
-            warn("音源与歌词源", "音源脚本", "没有启用的脚本，播放依赖内置接口")
-        } else if (missing == 0) {
-            ok(
-                "音源与歌词源", "音源脚本",
-                "${enabledScripts.size} 个已启用 · ${enabledScripts.joinToString { it.name }}"
-            )
-        } else {
-            fail("音源与歌词源", "音源脚本", "$missing 个脚本文件缺失，可在「自检与修复」里修复")
-        }
-        ok(
-            "音源与歌词源", "歌词源",
-            "TTML ${if (st.amllTtmlEnabled) "开" else "关"} · 酷狗 KRC ${if (st.kugouKrcEnabled) "开" else "关"} · 逐字 ${if (st.wordByWord) "开" else "关"}"
-        )
-
-        // ---------------- 缓存与存储 ----------------
-        val cacheStart = System.currentTimeMillis()
-        val probeKey = "selfcheck:probe"
-        val cacheOk = runCatching {
-            cache.write(probeKey, JSONObject().put("at", cacheStart))
-            cache.read(probeKey)?.optLong("at") == cacheStart
-        }.getOrDefault(false)
-        val cacheMs = System.currentTimeMillis() - cacheStart
-        if (cacheOk) ok("缓存与存储", "缓存读写", "写入并回读成功 · ${cacheMs}ms")
-        else fail("缓存与存储", "缓存读写", "缓存目录不可写，设置里的清理功能会失效")
-
-        val info = runCatching { cache.info() }.getOrNull()
-        if (info != null) {
-            val mb = { bytes: Long -> "${bytes / 1024 / 1024} MB" }
-            ok(
-                "缓存与存储", "缓存占用",
-                "音频 ${mb(info.audioBytes)} · 图像 ${mb(info.imageBytes)} · 数据 ${mb(info.dataBytes)}"
-            )
-        }
-
-        val freeMb = runCatching { appContext.filesDir.usableSpace / 1024 / 1024 }.getOrDefault(-1L)
-        val freeText = when {
-            freeMb < 0 -> "无法读取"
-            freeMb >= 10_240 -> String.format("%.1f GB", freeMb / 1024.0)
-            else -> "${freeMb}MB"
-        }
-        if (freeMb < 0) {
-            warn("缓存与存储", "可用空间", freeText)
-        } else if (freeMb < 500) {
-            warn("缓存与存储", "可用空间", "$freeText · 空间不足，缓存与下载可能失败")
-        } else {
-            ok("缓存与存储", "可用空间", freeText)
-        }
-
-        // ---------------- 权限与后台 ----------------
-        val notificationOk = Build.VERSION.SDK_INT < 33 ||
-            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        if (notificationOk) ok("权限与后台", "通知权限", "系统媒体控制可用")
-        else warn("权限与后台", "通知权限", "通知被关闭，媒体控制与播放状态不可见")
-
-        if (BatteryAssist.isFullyAllowed(appContext)) {
-            ok("权限与后台", "后台常驻", "已允许无限制后台运行")
-        } else {
-            warn("权限与后台", "后台常驻", "建议设为无限制，避免解析服务被回收")
-        }
-
-        items
-    }
-
-    private fun checkRuntime(): List<SelfCheckItem> {
-        val enabled = config.scripts.filter { it.enabled }
-        val executable = File(appContext.applicationInfo.nativeLibraryDir, "libnode_exec.so")
-        val directory = File(appContext.filesDir, "node_sources")
-        val missing = enabled.count { script ->
-            val safe = script.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
-            !File(directory, "$safe.js").exists()
-        }
-        val nodeOk = NodeRuntime.ensure(appContext)
-        val notificationOk = Build.VERSION.SDK_INT < 33 ||
-            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        val batteryOk = BatteryAssist.isFullyAllowed(appContext)
-        return listOf(
-            SelfCheckItem(
-                "JS 音源脚本",
-                enabled.isNotEmpty(),
-                if (enabled.isEmpty()) "没有启用的音源脚本"
-                else "${enabled.size} 个已启用 · ${enabled.joinToString { it.name }}"
-            ),
-            SelfCheckItem(
-                "Node 可执行文件",
-                executable.exists(),
-                if (executable.exists()) "已安装" else "缺少 libnode_exec.so"
-            ),
-            SelfCheckItem(
-                "音源文件",
-                missing == 0,
-                if (missing == 0) "全部脚本文件可读" else "$missing 个脚本文件缺失，可一键修复"
-            ),
-            SelfCheckItem(
-                "Node 解析服务",
-                nodeOk,
-                if (nodeOk) "健康检查通过" else (NodeRuntime.lastError ?: "未启动或端口 32123 无响应")
-            ),
-            SelfCheckItem(
-                "通知权限",
-                notificationOk,
-                if (notificationOk) "系统媒体控制可用" else "通知被关闭，媒体控制可能不可见"
-            ),
-            SelfCheckItem(
-                "后台常驻权限",
-                batteryOk,
-                if (batteryOk) "完全允许后台行为" else "建议设为无限制，避免解析服务被回收"
-            )
+            },
+            directMode = { config.directMode },
+            serverUrl = { config.serverUrl },
+            probeHost = {
+                runCatching {
+                    probeHttp
+                        .newCall(
+                            Request
+                                .Builder()
+                                .url(
+                                    if (config.directMode) {
+                                        "https://music.163.com/"
+                                    } else {
+                                        config.serverUrl.ifBlank { "http://127.0.0.1/" }
+                                    },
+                                ).get()
+                                .build(),
+                        ).execute()
+                        .use { it.isSuccessful || it.code in 300..499 }
+                }.getOrDefault(false)
+            },
+            probeSongName = { runCatching { api.songDetail(186016L) }.getOrNull()?.name },
+            loggedIn = { !config.cookie.isNullOrBlank() },
+            profileNickname = { runCatching { api.profile() }.getOrNull()?.nickname },
+            platformAccounts = {
+                st.accounts.filter { it.loggedIn }.map { it.platform.label to it.nickname }
+            },
+            serviceHealth = {
+                NodeRuntime.healthJson(800)?.let { it.optString("tx") to it.optString("kg") }
+            },
+            playbackInfo = {
+                val current = st.currentSong
+                FullSelfCheckRunner.PlaybackInfo(
+                    hasSong = current != null,
+                    currentText = current?.let { "${it.name} - ${it.artist}" },
+                    queueSize = queue.size,
+                    playing = st.playing,
+                    positionMs = st.positionMs,
+                    durationMs = st.durationMs,
+                    urlCacheSize = scriptUrlCache.size,
+                )
+            },
+            nativeFiles = {
+                val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
+                listOf("libnode.so", "libnode_exec.so", "libc++_shared.so").map { name ->
+                    val file = File(nativeDir, name)
+                    name to file.takeIf { it.exists() }?.length()
+                }
+            },
+            ensureNode = { NodeRuntime.ensure(appContext) },
+            nodeLastError = { NodeRuntime.lastError },
+            enabledScriptNames = { config.scripts.filter { it.enabled }.map { it.name } },
+            missingScriptCount = {
+                val sourcesDir = File(appContext.filesDir, "node_sources")
+                config.scripts.filter { it.enabled }.count { script ->
+                    val safe = script.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    !File(sourcesDir, "$safe.js").exists()
+                }
+            },
+            lyricToggles = { Triple(st.amllTtmlEnabled, st.kugouKrcEnabled, st.wordByWord) },
+            cacheProbe = {
+                val at = System.currentTimeMillis()
+                runCatching {
+                    cache.write("selfcheck:probe", JSONObject().put("at", at))
+                    cache.read("selfcheck:probe")?.optLong("at") == at
+                }.getOrDefault(false)
+            },
+            cacheInfo = { runCatching { cache.info() }.getOrNull() },
+            usableMb = { runCatching { appContext.filesDir.usableSpace / 1024 / 1024 }.getOrDefault(-1L) },
+            notificationGranted = {
+                Build.VERSION.SDK_INT < 33 ||
+                    appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            },
+            batteryAllowed = { BatteryAssist.isFullyAllowed(appContext) },
         )
     }
 
+    override suspend fun fullSelfCheck(): List<SelfCheckItem> =
+        withContext(Dispatchers.IO) {
+            fullSelfCheckRunner.run()
+        }
+
+    private val runtimeSelfCheck by lazy {
+        RuntimeSelfCheck(
+            enabledScripts = { config.scripts.filter { it.enabled } },
+            nodeExecutable = File(appContext.applicationInfo.nativeLibraryDir, "libnode_exec.so"),
+            sourcesDir = File(appContext.filesDir, "node_sources"),
+            ensureNode = { NodeRuntime.ensure(appContext) },
+            nodeLastError = { NodeRuntime.lastError },
+            notificationPermissionGranted = {
+                Build.VERSION.SDK_INT < 33 ||
+                    appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            },
+            batteryUnrestricted = { BatteryAssist.isFullyAllowed(appContext) },
+        )
+    }
+
+    private fun checkRuntime(): List<SelfCheckItem> = runtimeSelfCheck.checkRuntime()
 
     /**
      * Called by the player when a track finishes naturally. The next action depends on
      * the playback order: 单曲循环 replays, 随机 picks another queue song, 顺序播放 stops
      * after the last song, 循环播放 wraps around.
      */
-    fun onTrackEnded() {
-        if (queue.isEmpty()) {
-            st.playing = false
-            return
-        }
-        when (st.playMode) {
-            PlayMode.RepeatOne -> player.replay()
-            PlayMode.Shuffle -> {
-                if (queue.size <= 1) player.replay() else next()
-            }
-            PlayMode.LoopAll -> next()
-            PlayMode.Sequential -> {
-                if (queueIndex < queue.lastIndex) {
-                    queueIndex++
-                    start(queue[queueIndex])
-                } else {
-                    // End of the queue in sequential mode: stop, keep the last song loaded.
-                    st.playing = false
-                    st.positionMs = st.durationMs
+
+    private val trackEndHandler by lazy {
+        TrackEndHandler(
+            queueSize = { queue.size },
+            queueIndex = { queueIndex },
+            nextIndex = { queueController.onTrackEnded() },
+            onTrackFinished = {
+                persistPlayProgress(playSession.finish())
+                writeCurrentPlayback()
+            },
+            onQueueEmpty = { st.playing = false },
+            onSequentialEnd = {
+                st.playing = false
+                st.positionMs = st.durationMs
+            },
+            onReplaySameTrack = {
+                queue.getOrNull(queueIndex)?.let { current ->
+                    persistPlayProgress(playSession.begin(current))
                 }
-            }
-        }
+                player.replay()
+            },
+            onAdvance = { index ->
+                queueIndex = index
+                start(queue[index])
+            },
+        )
     }
+
+    fun onTrackEnded() = trackEndHandler.onTrackEnded()
 
     override fun setAudioCacheLimitMb(mb: Int) {
         val value = mb.coerceIn(512, 20480)
@@ -2393,99 +1541,93 @@ class MusicBridgeImpl(
         config.playerBarStyle = style
     }
 
-    override suspend fun cacheInfo(): CacheInfo = withContext(Dispatchers.IO) {
-        cache.info().copy(audioBytes = player.audioCacheBytes())
-    }.also { st.cacheInfo = it }
+    override suspend fun cacheInfo(): CacheInfo =
+        withContext(Dispatchers.IO) {
+            cache.info().copy(audioBytes = player.audioCacheBytes())
+        }.also { st.cacheInfo = it }
+
+    private val cacheCleaner by lazy {
+        CacheCleaner(
+            clearData = { cache.clearData() },
+            clearImages = { cache.clearImages() },
+            clearAll = { cache.clearAll() },
+            clearAudio = { player.clearAudioCache() },
+            refreshCacheInfo = {
+                st.cacheInfo =
+                    withContext(Dispatchers.IO) {
+                        cache.info().copy(audioBytes = player.audioCacheBytes())
+                    }
+            },
+            refreshRecentSongs = {
+                st.recentSongs = withContext(Dispatchers.IO) { cache.recentSongs(20) }
+            },
+        )
+    }
 
     override suspend fun clearCache(scope: CacheScope) {
-        withContext(Dispatchers.IO) {
-            when (scope) {
-                CacheScope.All -> {
-                    cache.clearAll()
-                    player.clearAudioCache()
+        cacheCleaner.clear(scope)
+    }
+
+    private val playbackUrlResolver by lazy {
+        PlaybackUrlResolver(
+            targetQuality = { targetQualityLevel() },
+            resolveStream = { song, quality -> resolveStream(song, quality) },
+            onQualityUnavailable = { st.currentQuality = null },
+            onScriptQuality = { level -> markScriptQuality(level) },
+        )
+    }
+
+    private suspend fun resolveUrl(
+        song: Song,
+        updatePlaybackQuality: Boolean = true,
+        qualityLevel: String? = null,
+    ): String? = playbackUrlResolver.resolve(song, updatePlaybackQuality, qualityLevel)
+
+    /**
+     * Pure stream resolution for [requestedQuality]. Does not mutate playback state;
+     * callers decide whether the result is still current before applying it.
+     */
+
+    private val streamResolver: StreamResolver by lazy {
+        StreamResolver(
+            scope = scope,
+            cachedUrl = { key -> scriptUrlCache[key] },
+            putCachedUrl = { key, value -> scriptUrlCache[key] = value },
+            isPlayable = { url -> withContext(Dispatchers.IO) { streamProber.isPlayable(url) } },
+            hasEnabledScripts = { config.scripts.any { it.enabled } },
+            candidatesFor = { json, quality -> resolveCandidates(json, quality) },
+            firstPlayable = { candidates, budget -> streamProber.firstPlayable(candidates, budget) },
+            officialUrl = { song, quality ->
+                api.songUrlAt(song.sourceId.toLongOrNull() ?: song.id, quality)?.let { stream ->
+                    ResolvedStream(stream.url, stream.level)
                 }
-                CacheScope.Data -> cache.clearData()
-                CacheScope.Images -> cache.clearImages()
-                CacheScope.Audio -> player.clearAudioCache()
-            }
-        }
-        st.cacheInfo = withContext(Dispatchers.IO) {
-            cache.info().copy(audioBytes = player.audioCacheBytes())
-        }
-        st.recentSongs = withContext(Dispatchers.IO) { cache.recentSongs(20) }
+            },
+        )
     }
 
-    private suspend fun resolveUrl(song: Song, updatePlaybackQuality: Boolean = true): String? {
-        if (song.platform == MusicPlatform.Local) return null
-        val json = JSONObject()
-            .put("id", song.id)
-            .put("name", song.name)
-            .put("artist", song.artist)
-            .put("album", song.album)
-            .put("duration", song.durationMs)
-            .put("cover", song.coverUrl ?: "")
-            // 多平台：脚本协议用 source 选平台（wy/tx/kg），用平台内真实 ID 检索。
-            .put("source", song.platform.id)
-            .put("sourceId", song.sourceId.ifBlank { song.id.toString() })
-            .put("songmid", song.sourceId.ifBlank { song.id.toString() })
-            .put("hash", song.sourceId.ifBlank { song.id.toString() })
-            .put("albumId", song.albumId)
-            .toString()
-        val scriptQuality = targetQualityLevel()
-        val cacheKey = "${song.id}:$scriptQuality"
-        val cached = scriptUrlCache[cacheKey]?.takeIf {
-            System.currentTimeMillis() - it.second < 10 * 60_000L
-        }
-        if (cached != null && withContext(Dispatchers.IO) { probeUrl(cached.first) }) {
-            if (updatePlaybackQuality) markScriptQuality(scriptQuality)
-            return cached.first
-        }
-        val candidates = withContext(Dispatchers.IO) {
-            runCatching { resolveCandidates(json, scriptQuality) }.getOrDefault(emptyList())
-        }
-        // Sources often return a syntactically valid but dead URL (404/403). Probe
-        // each candidate and keep the first actually playable one.
-        for (candidate in candidates) {
-            val ok = withContext(Dispatchers.IO) { probeUrl(candidate) }
-            if (!ok) continue
-            scriptUrlCache[cacheKey] = candidate to System.currentTimeMillis()
-            if (updatePlaybackQuality) markScriptQuality(scriptQuality)
-            return candidate
-        }
-        if (updatePlaybackQuality) st.currentQuality = null
-        return null
-    }
+    private suspend fun resolveStream(
+        song: Song,
+        requestedQuality: String,
+    ): ResolvedStream? = streamResolver.resolve(song, requestedQuality)
 
-    /** Cheap liveness probe: any 2xx/3xx response counts. */
-    private fun probeUrl(url: String): Boolean = runCatching {
-        val request = Request.Builder()
-            .url(url)
-            .header("Range", "bytes=0-0")
-            .header("User-Agent", "Mozilla/5.0")
-            .get()
-            .build()
-        probeHttp.newCall(request).execute().use { response ->
-            response.code in 200..399
-        }
-    }.getOrDefault(false)
+    private val streamProber by lazy { StreamProber(probeHttp, CANDIDATE_PROBE_BUDGET_MS) }
 
-
-    private suspend fun resolveCandidates(songJson: String, quality: String): List<String> {
+    private suspend fun resolveCandidates(
+        songJson: String,
+        quality: String,
+    ): List<String> {
         val scripts = config.scripts.filter { it.enabled }
         if (scripts.isEmpty()) return emptyList()
-        val results = NodeSourceResolver.resolve(
-            context = appContext,
-            sources = scripts.map { it.id to it.content },
-            songJson = songJson,
-            quality = quality
-        ) ?: run {
-            return emptyList()
-        }
-        return results
-            .filter { !it.url.isNullOrBlank() }
-            .sortedBy { it.latencyMs }
-            .mapNotNull { it.url }
-            .distinct()
+        val results =
+            NodeSourceResolver.resolve(
+                context = appContext,
+                sources = scripts.map { it.id to it.content },
+                songJson = songJson,
+                quality = quality,
+            ) ?: run {
+                return emptyList()
+            }
+        return StreamCandidatePolicy.orderCandidates(results)
     }
 
     /**
@@ -2497,59 +1639,113 @@ class MusicBridgeImpl(
         android.util.Log.d("ASMusicTiming", line)
     }
 
+    /** Persist the current queue, instance and playback context after queue edits. */
+    private fun persistPlaybackQueue() {
+        writeCurrentPlayback()
+    }
+
     private fun markScriptQuality(level: String) {
         st.currentQuality = SongQuality(AudioQuality.from(level))
+        writeCurrentPlayback()
     }
 
     /** Cache lyrics + cover of a played song so its detail page opens instantly next time. */
-    /** Downloads the next queue song into the playback cache while this one plays. */
-    private suspend fun prefetchNextTrack(current: Song) {
-        if (st.heartMode) {
-            heartStream.firstOrNull()?.let { prefetchSongCache(it) }
-            return
-        }
-        if (queue.size <= 1) return
-        val nextSong = queue.getOrNull((queueIndex + 1) % queue.size) ?: return
-        if (nextSong.id == current.id) return
-        prefetchSongCache(nextSong)
+    private fun refreshPlannedShuffleIndex(): Unit = queueNavigator.refreshPlannedShuffleIndex()
+
+    private val prefetchScheduler by lazy {
+        PrefetchScheduler(
+            scope = scope,
+            enabled = { st.prefetchNext },
+            unmetered = { isUnmeteredNetwork() },
+            playMode = { st.playMode },
+            heartMode = { st.heartMode },
+            plannedShuffleIndex = { plannedShuffleIndex },
+            ensurePlannedShuffleIndex = { refreshPlannedShuffleIndex() },
+            heartStreamHead = { heartModeSession.peekHead() },
+            queue = { queue },
+            queueIndex = { queueIndex },
+            prefetchSongCache = { song -> prefetchSongCache(song) },
+        )
     }
+
+    private fun schedulePrefetchNext(current: Song) = prefetchScheduler.schedule(current)
 
     /** Warm the playback cache for [song] without changing what is playing. */
-    private suspend fun prefetchSongCache(song: Song) {
-        if (song.platform == MusicPlatform.Local || song.platformKey in st.downloadedSongKeys) return
-        val quality = targetQualityLevel()
-        if (player.hasCompleteCache(song.id, quality, song.sizeBytes)) return
-        val url = resolveUrl(song, updatePlaybackQuality = false) ?: return
-        player.prefetchToCache(song.id, quality, url)
+
+    private val playbackPrefetcher by lazy {
+        PlaybackPrefetcher(
+            prefetchEnabled = { st.prefetchNext },
+            unmetered = { isUnmeteredNetwork() },
+            isLocalOrDownloaded = { song ->
+                song.platform == MusicPlatform.Local || song.platformKey in st.downloadedSongKeys
+            },
+            targetQuality = { targetQualityLevel() },
+            hasCompleteCache = { song, quality ->
+                player.hasCompleteCache(song.id, quality, song.sizeBytes)
+            },
+            resolveUrl = { song -> resolveUrl(song, updatePlaybackQuality = false) },
+            prefetchToCache = { id, quality, url -> player.prefetchToCache(id, quality, url) },
+        )
     }
 
-    private suspend fun prefetch(song: Song) {
-        if (song.platform != MusicPlatform.Netease) return
-        // 必须和 lyric() 用同一个 key：这里曾写成 "lyric:"，导致预取的歌词永远读不到，
-        // 每次切歌还要多打一次歌词接口。
-        val lyricKey = "lyric2:${song.id}"
-        if (cache.read(lyricKey, TTL_WEEK) == null) {
-            api.lyric(song.id)?.takeIf { it.isNotEmpty() }
-                ?.let { cache.write(lyricKey, lyricToJson(it)) }
-        }
-        song.coverUrl?.let { url ->
-            if (cache.image(url) == null) {
-                api.image(url)?.let { cache.putImage(url, it) }
-            }
-        }
+    private suspend fun prefetchSongCache(song: Song) = playbackPrefetcher.prefetch(song)
+
+    private val songPrefetcher by lazy {
+        SongPrefetcher(
+            // 必须和 lyric() 用同一个 key：这里曾写成 "lyric:"，导致预取的歌词永远读不到，
+            // 每次切歌还要多打一次歌词接口。
+            lyricCacheKey = { id -> "lyric2:$id" },
+            readLyricCache = { key -> cache.read(key, TTL_WEEK) },
+            writeLyricCache = { key, data -> cache.write(key, data) },
+            fetchLyric = { id -> api.lyric(id) },
+            encodeLyric = { lines -> lyricToJson(lines) },
+            isImageCached = { url -> cache.image(url, RemoteLimits.IMAGE_DISK_EDGE) != null },
+            fetchImage = { url -> api.image(url, RemoteLimits.IMAGE_DISK_EDGE) },
+            putImage = { url, bitmap -> cache.putImage(url, bitmap) },
+        )
+    }
+
+    private suspend fun prefetch(song: Song) = songPrefetcher.prefetch(song)
+
+    private val playbackToggleHandler by lazy {
+        PlaybackToggleHandler(
+            currentSong = { st.currentSong },
+            hasMediaItem = { player.hasMediaItem() },
+            positionMs = { st.positionMs },
+            onRestart = { song -> start(song) },
+            onPendingSeek = { pendingSeekMs = it },
+            onPositionUpdate = { st.positionMs = it },
+            onToggle = { player.toggle() },
+        )
     }
 
     override fun toggle() {
-        val song = st.currentSong ?: return
-        // 冷启动恢复出来的歌曲还没装媒体项：按上次位置重新起播。
-        if (!player.hasMediaItem()) {
-            val resumeAt = st.positionMs
-            start(song)
-            pendingSeekMs = resumeAt
-            st.positionMs = resumeAt
-            return
+        playbackToggleHandler.toggle()
+    }
+
+    /**
+     * Resolve a playable MediaItem for [MediaSession.Callback.onPlaybackResumption].
+     * Uses the restored queue/song snapshot and cached media when available.
+     */
+    suspend fun buildResumptionMediaItem(): Pair<MediaItem, Long>? {
+        val song = st.currentSong ?: return null
+        val position = st.positionMs.coerceAtLeast(0L)
+        if (song.platform == MusicPlatform.Local) {
+            val localUri = localPlaybackUri(song) ?: return null
+            return player.buildMediaItem(song, localUri, null) to position
         }
-        player.toggle()
+        val quality = targetQualityLevel()
+        val cached =
+            withContext(Dispatchers.IO) {
+                player.hasCompleteCache(song.id, quality, song.sizeBytes)
+            }
+        val url =
+            if (cached) {
+                player.cachedUrl(song.id, quality) ?: player.cachedFallbackUrl(song.id)
+            } else {
+                withContext(Dispatchers.IO) { resolveUrl(song) } ?: return null
+            }
+        return player.buildMediaItem(song, url, quality) to position
     }
 
     override fun pause() {
@@ -2558,25 +1754,30 @@ class MusicBridgeImpl(
     }
 
     override fun sendAppToBack() {
-        MainActivity.instance?.moveTaskToBack(true)
+        AppHost.current?.sendAppToBack()
+    }
+
+    private val playbackSeeker by lazy {
+        PlaybackSeeker(
+            durationMs = { st.durationMs },
+            onPendingSeek = { pendingSeekMs = it },
+            applySeek = { target -> player.seek(target) },
+            persist = { writeCurrentPlayback() },
+        )
     }
 
     override fun seek(ms: Long) {
-        // ExoPlayer clamps a seek to the very end back to the last decodable sample,
-        // which made the bar jump backwards. Stop just short of the end instead so the
-        // track plays out normally.
-        val duration = st.durationMs
-        val upper = if (duration > 600L) duration - 500L else Long.MAX_VALUE
-        val target = ms.coerceIn(0L, upper)
-        pendingSeekMs = target
-        player.seek(target)
+        playbackSeeker.seek(ms)
     }
-
-    // ---- settings / plugins ----
 
     override fun setServerUrl(url: String) {
         config.serverUrl = url
         st.serverUrl = config.serverUrl
+    }
+
+    override fun setProxyToken(token: String) {
+        config.proxyToken = token.trim().takeIf { it.isNotBlank() }
+        st.proxyToken = config.proxyToken.orEmpty()
     }
 
     override fun setDirectMode(enabled: Boolean) {
@@ -2585,8 +1786,7 @@ class MusicBridgeImpl(
     }
 
     override fun setTodayKinds(kinds: List<PlaylistKind>) {
-        val cleaned = kinds.filter { it != PlaylistKind.NewRelease }
-            .ifEmpty { Fixtures.defaultTodayKinds }
+        val cleaned = TodayCardsPolicy.normalize(kinds)
         config.todayKinds = cleaned
         st.todayKinds = cleaned
     }
@@ -2643,7 +1843,6 @@ class MusicBridgeImpl(
         st.uiScale = snapUiScale(value)
     }
 
-
     override fun setWeekGoal(minutes: Int) {
         val goal = minutes.coerceIn(30, 10080)
         config.weekGoalMinutes = goal
@@ -2691,8 +1890,9 @@ class MusicBridgeImpl(
     }
 
     override fun setAmllFontFamily(value: Int) {
-        config.amllFontFamily = value
-        st.amllFontFamily = value
+        val clamped = AmllFontFamilyPolicy.clamp(value)
+        config.amllFontFamily = clamped
+        st.amllFontFamily = clamped
     }
 
     override fun setAmllMaskProfanity(value: Boolean) {
@@ -2749,37 +1949,75 @@ class MusicBridgeImpl(
         st.amllStaticBg = value
     }
 
-    override suspend fun likeSong(id: Long, like: Boolean): Boolean {
+    override fun setReduceMotion(enabled: Boolean) {
+        config.reduceMotion = enabled
+        st.systemAnimationsOff = MotionPolicy.systemAnimationsOff(systemAnimatorDurationScale())
+        st.reduceMotion = enabled
+    }
+
+    private fun systemAnimatorDurationScale(): Float =
+        runCatching {
+            Settings.Global.getFloat(
+                appContext.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f)
+
+    override suspend fun likeSong(
+        id: Long,
+        like: Boolean,
+    ): Boolean {
         if (isForeignSong(id)) return false
         val ok = runCatching { api.likeSong(id, like) }.getOrNull() == true
         if (ok) {
-            st.likedIds = if (like) st.likedIds + id else st.likedIds - id
+            st.setLiked(id, like)
         }
         return ok
     }
 
-    override suspend fun heartPoolSongs(): List<Song> = withContext(Dispatchers.IO) {
-        if (heartPool.isEmpty()) {
-            val direct = api as? NeteaseDirect
-            // No playback yet (home page): seed from today's recommendation so the
-            // card has something to show.
-            val seedId = st.currentSong?.id
-                ?: runCatching { api.dailySongs()?.firstOrNull()?.id }.getOrNull()
-            val currentId = seedId
-            if (direct != null && currentId != null) {
-                runCatching { direct.heartRecommend(currentId) }.getOrNull().orEmpty()
-                    .forEach { heartPool.addLast(it) }
+    override suspend fun heartPoolSongs(): List<Song> =
+        withContext(Dispatchers.IO) {
+            if (heartModeSession.pool.isEmpty()) {
+                val direct = api as? NeteaseDirect
+                // No playback yet (home page): seed from today's recommendation so the
+                // card has something to show.
+                val seedId =
+                    st.currentSong?.id
+                        ?: runCatching { api.dailySongs()?.firstOrNull()?.id }.getOrNull()
+                val currentId = seedId
+                val recommended =
+                    if (direct != null && currentId != null) {
+                        runCatching { direct.heartRecommend(currentId) }.getOrNull().orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                val liked =
+                    if (st.loggedIn) {
+                        runCatching { likedPlaylistSongs() }.getOrNull().orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                // Official heart mode alternates familiar liked tracks and fresh recommendations.
+                val merged = LinkedHashMap<Long, Song>()
+                var recIndex = 0
+                var likedIndex = 0
+                while (merged.size < 12 && (recIndex < recommended.size || likedIndex < liked.size)) {
+                    recommended.getOrNull(recIndex++)?.let { merged.putIfAbsent(it.id, it) }
+                    if (merged.size >= 12) break
+                    liked.getOrNull(likedIndex++)?.let { merged.putIfAbsent(it.id, it) }
+                }
+                merged.values.forEach { heartModeSession.pool.addLast(it) }
             }
+            heartModeSession.pool.toList()
         }
-        heartPool.toList()
-    }
 
-    override suspend fun artistAlbums(id: Long): List<Playlist> =
-        runCatching { api.artistAlbums(id) }.getOrNull().orEmpty()
+    override suspend fun artistAlbums(id: Long): List<Playlist> = runCatching { api.artistAlbums(id) }.getOrNull().orEmpty()
 
     override fun setHeartMode(value: Boolean) {
         config.heartMode = value
         st.heartMode = value
+        writeCurrentPlayback()
     }
 
     override fun setQqLyricEnabled(value: Boolean) {
@@ -2806,125 +2044,40 @@ class MusicBridgeImpl(
         config.waitForCache = value
         st.waitForCache = value
     }
+
     override fun setTranslationFont(value: Float) {
         config.translationFont = value
         st.translationFont = value
     }
 
-    override fun importScript(name: String, content: String): ScriptInfo? =
-        persistScript(content, catalogId = "", sourceUrl = "")
+    // 导入 / 远端下载 / 持久化 / 启用删除都在 ScriptRepository 里，这里只做转发。
 
-    override suspend fun importScriptFromUrl(url: String, catalogId: String): ScriptInfo? {
-        val text = withContext(Dispatchers.IO) { fetchScriptText(url) } ?: return null
-        return withContext(Dispatchers.Main.immediate) {
-            persistScript(text, catalogId = catalogId, sourceUrl = url)
-        }
-    }
-
-    private fun persistScript(
+    override fun importScript(
+        name: String,
         content: String,
+    ): ScriptInfo? = scriptRepository.importScript(st, name, content)
+
+    override suspend fun importScriptFromUrl(
+        url: String,
         catalogId: String,
-        sourceUrl: String
-    ): ScriptInfo? {
-        val info = ScriptEngine.info(content) ?: return null
-        val existing = config.scripts.firstOrNull { record ->
-            (catalogId.isNotBlank() && record.catalogId == catalogId) ||
-                (sourceUrl.isNotBlank() && record.sourceUrl == sourceUrl) ||
-                record.name == info.name
-        }
-        val record = existing?.copy(
-            name = info.name,
-            version = info.version,
-            description = info.description,
-            content = content,
-            catalogId = catalogId,
-            sourceUrl = sourceUrl
-        ) ?: AppConfig.ScriptRecord(
-            id = "s_${System.currentTimeMillis()}",
-            name = info.name,
-            version = info.version,
-            description = info.description,
-            enabled = true,
-            content = content,
-            catalogId = catalogId,
-            sourceUrl = sourceUrl
-        )
-        config.scripts = config.scripts.filter {
-            it.id != record.id &&
-                it.name != record.name &&
-                (catalogId.isBlank() || it.catalogId != catalogId)
-        } + record
-        scriptUrlCache.clear()
-        refreshScripts()
-        return ScriptInfo(
-            record.id,
-            record.name,
-            record.version,
-            record.description,
-            record.enabled,
-            record.catalogId,
-            record.sourceUrl
-        )
-    }
+        expectedSha256: String,
+    ): ScriptInfo? = scriptRepository.importFromUrl(st, url, catalogId, expectedSha256)
 
-    /** Downloads only HTTPS scripts. Raw GitHub URLs are retried via gh-proxy.org. */
-    private fun fetchScriptText(rawUrl: String): String? {
-        val url = rawUrl.trim()
-        val parsed = url.toHttpUrlOrNull() ?: return null
-        if (parsed.scheme != "https") return null
-        val candidates = buildList {
-            add(parsed.toString())
-            when (parsed.host) {
-                "raw.githubusercontent.com" ->
-                    add("https://gh-proxy.org/" + parsed.toString().removePrefix("https://"))
-                "gh-proxy.org" -> {
-                    val path = parsed.encodedPath
-                    if (path.startsWith("/raw.githubusercontent.com/")) {
-                        val query = parsed.encodedQuery?.let { "?$it" } ?: ""
-                        add("https://" + path.removePrefix("/") + query)
-                    }
-                }
-            }
-        }.distinct()
-        for (candidate in candidates) {
-            val text = fetchOne(candidate) ?: continue
-            if (ScriptEngine.info(text) != null) return text
-        }
-        return null
-    }
+    override suspend fun songStorageInfo(songId: Long): SongStorageInfo = withContext(Dispatchers.IO) { player.songStorageInfo(songId) }
 
-    private fun fetchOne(url: String): String? = runCatching {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleMusic/1.3.5")
-            .header("Accept", "text/javascript, application/javascript, text/plain, */*")
-            .build()
-        scriptHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use null
-            val declared = response.body?.contentLength() ?: -1L
-            if (declared > MAX_SCRIPT_BYTES) return@use null
-            val text = response.body?.string() ?: return@use null
-            if (text.toByteArray(Charsets.UTF_8).size > MAX_SCRIPT_BYTES) null else text
-        }
-    }.getOrNull()
-
-    override suspend fun songStorageInfo(songId: Long): SongStorageInfo =
-        withContext(Dispatchers.IO) { player.songStorageInfo(songId) }
-
-    override fun setScriptEnabled(id: String, enabled: Boolean) {
-        config.scripts = config.scripts.map { if (it.id == id) it.copy(enabled = enabled) else it }
-        scriptUrlCache.clear()
-        refreshScripts()
+    override fun setScriptEnabled(
+        id: String,
+        enabled: Boolean,
+    ) {
+        scriptRepository.setEnabled(st, id, enabled)
     }
 
     override fun removeScript(id: String) {
-        config.scripts = config.scripts.filter { it.id != id }
-        scriptUrlCache.clear()
-        refreshScripts()
+        scriptRepository.remove(st, id)
     }
 
     override fun loadSampleScript() {
-        importScript("sample-source.js", Fixtures.SAMPLE_SCRIPT)
+        scriptRepository.loadSample(st)
     }
 
     override fun openScriptPicker() {
@@ -2935,30 +2088,73 @@ class MusicBridgeImpl(
         st.toast = text
     }
 
-    private fun refreshScripts() {
-        st.scripts = config.scripts.map {
-            ScriptInfo(
-                it.id,
-                it.name,
-                it.version,
-                it.description,
-                it.enabled,
-                it.catalogId,
-                it.sourceUrl
+    fun release() {
+        // Save last song/position before cancelling the bridge scope.
+        writeCurrentPlayback()
+        // Persist the active listening session before cancelling the bridge scope.
+        playSession.finish()?.let { progress ->
+            cache.savePlay(
+                PlayRecord(
+                    song = progress.song,
+                    at = progress.startedAtWall,
+                    sessionId = progress.sessionId,
+                    playedMs = progress.playedMs,
+                ),
             )
         }
-    }
-
-    fun release() {
+        prefetchScheduler.cancel()
+        unregisterPrefetchNetworkCallback()
         player.release()
         scope.cancel()
     }
+
+    override suspend fun playlistSquare(
+        category: String,
+        offset: Int,
+        limit: Int,
+    ): List<Playlist> = runCatching { direct.playlistSquare(category, offset, limit) }.getOrNull().orEmpty()
+
+    override suspend fun commentPage(
+        id: Long,
+        offset: Int,
+        limit: Int,
+    ): CommentPage? = runCatching { direct.commentPage(id, offset, limit) }.getOrNull()
+
+    override suspend fun commentReplies(
+        id: Long,
+        parentId: Long,
+        offset: Int,
+        limit: Int,
+    ): CommentPage? = runCatching { direct.commentReplies(id, parentId, offset, limit) }.getOrNull()
+
+    override suspend fun likeComment(
+        id: Long,
+        commentId: Long,
+        like: Boolean,
+    ): Boolean = runCatching { direct.likeComment(id, commentId, like) }.getOrDefault(false)
+
+    override suspend fun postComment(
+        id: Long,
+        content: String,
+        replyToId: Long?,
+    ): CommentActionResult =
+        runCatching { direct.postComment(id, content, replyToId) }
+            .getOrElse { CommentActionResult(ok = false, message = "网络异常，请稍后再试") }
+
+    override suspend fun deleteComment(
+        id: Long,
+        commentId: Long,
+    ): CommentActionResult =
+        runCatching { direct.deleteComment(id, commentId) }
+            .getOrElse { CommentActionResult(ok = false, message = "网络异常，请稍后再试") }
 
     private companion object {
         const val TTL_HOUR = 3_600_000L
         const val TTL_SHORT = 6 * TTL_HOUR
         const val TTL_DAY = 24 * TTL_HOUR
         const val TTL_WEEK = 7 * TTL_DAY
-        const val MAX_SCRIPT_BYTES = 2_000_000L
+
+        /** 旧版本把本地歌单存在 JSON 缓存里的 key，首次加载时迁移。 */
+        const val LEGACY_LOCAL_PLAYLISTS_KEY = "local_playlists_v1"
     }
 }
