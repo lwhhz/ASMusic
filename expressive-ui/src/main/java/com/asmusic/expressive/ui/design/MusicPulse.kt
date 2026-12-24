@@ -110,16 +110,18 @@ class MusicPulseState {
         // Low frequencies carry kicks/bass lines; a touch of mid catches snares and vocal lifts.
         val drive = max(targetLevel, max(targetBass, targetMid * 0.92f))
         val rise = drive - previousDrive
-        val baselineAlpha = 1f - exp(-dt * if (drive > baseline) 1.4f else 0.45f)
+        val baselineAlpha = 1f - exp(-dt * if (drive > baseline) 1.1f else 0.4f)
         baseline += (drive - baseline) * baselineAlpha
-        val threshold = baseline + 0.115f
+        // Tuned to fire on ordinary musical accents, not only very loud hits: quiet steady
+        // passages still sit below the drive gate, while moderate drum/vocal lifts add a ripple.
+        val threshold = baseline + 0.052f
         val gap = clockSeconds - lastOnsetAt
-        if (rise > 0.06f && drive > threshold && drive > 0.34f && gap > 0.14f) {
+        if (rise > 0.025f && drive > threshold && drive > 0.22f && gap > 0.11f) {
             val strength =
                 (
-                    ((rise / 0.26f).coerceIn(0f, 1f) * 0.58f) +
-                        (((drive - baseline) / 0.32f).coerceIn(0f, 1f) * 0.42f)
-                ).coerceIn(0.34f, 1f)
+                    ((rise / 0.16f).coerceIn(0f, 1f) * 0.58f) +
+                        (((drive - baseline) / 0.22f).coerceIn(0f, 1f) * 0.42f)
+                ).coerceIn(0.28f, 1f)
             val band =
                 when {
                     targetBass >= targetMid && targetBass >= targetTreble -> 0

@@ -127,10 +127,13 @@ import com.asmusic.expressive.ui.design.PlayerSheetState
 import com.asmusic.expressive.ui.design.coverDerivedColorScheme
 import com.asmusic.expressive.ui.design.rememberMorphingShape
 import com.asmusic.expressive.ui.design.rememberMusicPulse
+import com.asmusic.expressive.ui.port.ArtistUi
 import com.asmusic.expressive.ui.port.ArtworkPort
 import com.asmusic.expressive.ui.port.CoverColorModeUi
 import com.asmusic.expressive.ui.port.LyricLineUi
 import com.asmusic.expressive.ui.port.LyricsUi
+import com.asmusic.expressive.ui.port.PlaylistKindUi
+import com.asmusic.expressive.ui.port.PlaylistUi
 import com.asmusic.expressive.ui.port.TrackUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -250,6 +253,60 @@ private fun PlayerScreenContent(
         }
 
     val overlayBlocksPlayerBack = lyricsOpen || state.queueExpanded || commentsOpen || shapePickerOpen
+    val platformId = track.platformId.ifBlank { "wy" }
+    val artistSourceId =
+        track.artistId
+            .takeIf { it > 0L }
+            ?.toString()
+            .orEmpty()
+    val albumSourceId =
+        track.albumId
+            .takeIf { it > 0L }
+            ?.toString()
+            .orEmpty()
+    val onOpenArtist: (() -> Unit)? =
+        if (track.artist.isNotBlank() && !track.isLocal) {
+            {
+                if (!dockSidePanel) controller.closePlayer()
+                controller.push(
+                    AppRoute.ArtistDetail(
+                        ArtistUi(
+                            id = track.artistId,
+                            name = track.artist,
+                            subtitle = track.platformLabel,
+                            platformLabel = track.platformLabel,
+                            stableKey = "artist:$platformId:${artistSourceId.ifBlank { track.artist }}",
+                            platformId = platformId,
+                            sourceId = artistSourceId,
+                        ),
+                    ),
+                )
+            }
+        } else {
+            null
+        }
+    val onOpenAlbum: (() -> Unit)? =
+        if (track.album.isNotBlank() && !track.isLocal) {
+            {
+                if (!dockSidePanel) controller.closePlayer()
+                controller.push(
+                    AppRoute.AlbumDetail(
+                        PlaylistUi(
+                            id = track.albumId,
+                            title = track.album,
+                            subtitle = track.artist,
+                            coverUrl = track.coverUrl,
+                            kind = PlaylistKindUi.Album,
+                            stableKey = "album:$platformId:${albumSourceId.ifBlank { track.album }}",
+                            platformId = platformId,
+                            sourceId = albumSourceId,
+                        ),
+                    ),
+                )
+            }
+        } else {
+            null
+        }
     if (sheet != null) {
         PredictiveBackHandler(enabled = !overlayBlocksPlayerBack) { events ->
             try {
@@ -257,9 +314,11 @@ private fun PlayerScreenContent(
                     sheet.beginDrag()
                     sheet.dragTo((1f - event.progress).coerceIn(0f, 1f))
                 }
+                val wasExpanded = state.playerExpanded
                 controller.closePlayer()
+                if (!wasExpanded) sheet.settle(0f, reduceMotion)
             } catch (cancel: CancellationException) {
-                sheet.settle(1f, reduceMotion)
+                sheet.settle(if (state.playerExpanded) 1f else 0f, reduceMotion)
                 throw cancel
             }
         }
@@ -453,6 +512,8 @@ private fun PlayerScreenContent(
                                 pulse = musicPulse,
                                 onPrevious = controller::previous,
                                 onNext = controller::next,
+                                onOpenArtist = onOpenArtist,
+                                onOpenAlbum = onOpenAlbum,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(6.dp))
@@ -511,6 +572,8 @@ private fun PlayerScreenContent(
                             pulse = musicPulse,
                             onPrevious = controller::previous,
                             onNext = controller::next,
+                            onOpenArtist = onOpenArtist,
+                            onOpenAlbum = onOpenAlbum,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(8.dp))

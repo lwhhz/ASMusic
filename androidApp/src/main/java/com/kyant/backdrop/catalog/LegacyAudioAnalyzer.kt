@@ -132,9 +132,9 @@ class LegacyAudioAnalyzer : BasePassthroughTap() {
         snapshot =
             LegacyAudioFrame(
                 level = normalise(rmsLevel, 1.0f),
-                bass = normalise(rmsBass, 2.4f),
-                mid = normalise(rmsMid, 1.8f),
-                treble = normalise(rmsTreble, 2.8f),
+                bass = normalise(rmsBass, 1.6f),
+                mid = normalise(rmsMid, 1.3f),
+                treble = normalise(rmsTreble, 2.0f),
                 timestampNanos = System.nanoTime(),
             )
         sumBass = 0f
@@ -185,8 +185,10 @@ class LegacyAudioAnalyzer : BasePassthroughTap() {
         rms: Float,
         gain: Float,
     ): Float {
+        // Keep 6 dB of headroom above the old -10 dB ceiling: mastered music was saturating
+        // bass/level near 1.0, flattening the energy rises that drive onset-locked ripples.
         val db = 20f * log10(max(rms * gain, 1e-5f))
-        return ((db + 46f) / 36f).coerceIn(0f, 1f)
+        return ((db + 46f) / 42f).coerceIn(0f, 1f)
     }
 }
 

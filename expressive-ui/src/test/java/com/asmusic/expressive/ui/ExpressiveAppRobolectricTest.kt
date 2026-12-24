@@ -580,4 +580,25 @@ class ExpressiveAppRobolectricTest {
             !seed.preferences.value.lyricsImmersive
         }
     }
+
+    @Test
+    fun artistAndAlbumChipsOpenTheirDetailPages() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onNodeWithContentDescription("迷你播放器").performClick()
+        waitForText("正在播放")
+
+        rule.onNodeWithContentDescription("查看歌手：林间电台").performClick()
+        waitForText("热门歌曲与相关专辑。")
+        assertTrue(rule.onAllNodesWithText("正在播放").fetchSemanticsNodes().isEmpty())
+
+        rule.onNodeWithContentDescription("迷你播放器").performClick()
+        waitForText("正在播放")
+        rule.onNodeWithContentDescription("查看专辑：夜航").performClick()
+        waitForText("专辑简介会显示在这里。")
+        assertTrue(rule.onAllNodesWithText("正在播放").fetchSemanticsNodes().isEmpty())
+    }
 }

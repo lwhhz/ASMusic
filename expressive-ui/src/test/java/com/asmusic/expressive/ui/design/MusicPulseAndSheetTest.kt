@@ -47,6 +47,19 @@ class MusicPulseAndSheetTest {
     }
 
     @Test
+    fun loweredThresholdsEmitRippleOnModerateOnset() {
+        val state = MusicPulseState()
+        state.activate()
+        repeat(30) { state.advance(1f / 30f, AudioEnergyFrame(level = 0.18f, bass = 0.15f, mid = 0.20f)) }
+        assertEquals(0, state.ripples.size)
+
+        // A modest lift around 0.28 was previously ignored by the 0.34 drive gate.
+        state.advance(1f / 30f, AudioEnergyFrame(level = 0.28f, bass = 0.22f, mid = 0.27f))
+        assertEquals(1, state.ripples.size)
+        assertTrue(state.ripples.last().strength in 0.28f..1f)
+    }
+
+    @Test
     fun audioEnergySmoothsAndDecaysToZeroWhenPaused() {
         val state = MusicPulseState()
         state.activate()

@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -245,7 +246,15 @@ private fun AppShell(
             progressFlow.collect { event ->
                 backProgress = event.progress.coerceIn(0f, 1f)
             }
-            if (state.backStack.isNotEmpty()) controller.back() else controller.ports.player.sendAppToBack()
+            // An interrupted drag can leave the shared overlay active while the player is not
+            // expanded; back must first clear that transient sheet instead of leaving/popping.
+            if (sheet.overlayActive && !state.playerExpanded) {
+                sheet.settle(0f, reduceMotion)
+            } else if (state.backStack.isNotEmpty()) {
+                controller.back()
+            } else {
+                controller.ports.player.sendAppToBack()
+            }
         } finally {
             backProgress = 0f
         }
@@ -631,10 +640,14 @@ private fun MiniPlayerBar(
             .pointerInput(sheet, sheetTravelPx, reduceMotion) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    var handledBySheet = false
+                    var dragChange: PointerInputChange? = null
                     var releasedEarly = false
                     var releasedConsumed = false
                     var abandoned = false
+                    // The timeout only guards the pre-drag detection loop. Once a vertical drag
+                    // starts we leave the timeout scope before tracking it, otherwise any slow
+                    // swipe longer than longPressTimeout gets cancelled mid-drag and leaves the
+                    // shared sheet stuck at a half-open progress forever.
                     val timedOut =
                         withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                             while (true) {
@@ -651,33 +664,8 @@ private fun MiniPlayerBar(
                                 }
                                 val dx = change.position.x - down.position.x
                                 val dy = change.position.y - down.position.y
-                                val activeSheet = latestSheet.value
-                                if (activeSheet != null &&
-                                    abs(dy) > viewConfiguration.touchSlop &&
-                                    abs(dy) > abs(dx)
-                                ) {
-                                    handledBySheet = true
-                                    change.consume()
-                                    activeSheet.beginDrag()
-                                    var lastY = change.position.y
-                                    while (true) {
-                                        val dragEvent = awaitPointerEvent()
-                                        val dragChange = dragEvent.changes.firstOrNull { it.id == down.id } ?: break
-                                        val deltaY = dragChange.position.y - lastY
-                                        lastY = dragChange.position.y
-                                        val travel = latestTravel.value.coerceAtLeast(1f)
-                                        val next = (activeSheet.progress - deltaY / travel).coerceIn(0f, 1f)
-                                        if (next > activeSheet.progress || activeSheet.progress > 0f) {
-                                            dragChange.consume()
-                                            activeSheet.dragTo(next)
-                                        }
-                                        if (!dragChange.pressed) break
-                                    }
-                                    if (activeSheet.progress >= 0.24f) {
-                                        latestOpenPlayer.value()
-                                    } else {
-                                        activeSheet.settle(0f, reduceMotion)
-                                    }
+                                if (abs(dy) > viewConfiguration.touchSlop && abs(dy) > abs(dx)) {
+                                    dragChange = change
                                     break
                                 }
                                 if (abs(dx) > viewConfiguration.touchSlop || abs(dy) > viewConfiguration.touchSlop) {
@@ -687,8 +675,40 @@ private fun MiniPlayerBar(
                             }
                             true
                         } == null
+                    val startChange = dragChange
+                    if (!timedOut && startChange != null) {
+                        val activeSheet = latestSheet.value
+                        if (activeSheet != null) {
+                            startChange.consume()
+                            activeSheet.beginDrag()
+                            val travel = latestTravel.value.coerceAtLeast(1f)
+                            val initialLift = (down.position.y - startChange.position.y).coerceAtLeast(0f)
+                            if (initialLift > 0f) activeSheet.dragTo(initialLift / travel)
+                            var lastY = startChange.position.y
+                            while (true) {
+                                val dragEvent = awaitPointerEvent()
+                                val change = dragEvent.changes.firstOrNull { it.id == down.id } ?: break
+                                val deltaY = change.position.y - lastY
+                                lastY = change.position.y
+                                val next = (activeSheet.progress - deltaY / travel).coerceIn(0f, 1f)
+                                if (next != activeSheet.progress) {
+                                    change.consume()
+                                    activeSheet.dragTo(next)
+                                }
+                                if (!change.pressed) break
+                            }
+                            if (activeSheet.progress >= 0.24f) {
+                                latestOpenPlayer.value()
+                            } else {
+                                activeSheet.settle(0f, reduceMotion)
+                            }
+                        }
+                        // With no shared sheet (wide rail layout), the separate vertical drag
+                        // modifier above owns this gesture; activeSheet == null simply lets it run.
+                        return@awaitEachGesture
+                    }
                     when {
-                        timedOut && !handledBySheet && !releasedEarly && !abandoned -> {
+                        timedOut && !releasedEarly && !abandoned -> {
                             if (latestDuration.value > 0L) {
                                 val baseFraction = latestFraction.value
                                 val dragOriginX = down.position.x
@@ -709,7 +729,7 @@ private fun MiniPlayerBar(
                             }
                         }
 
-                        releasedEarly && !handledBySheet && !abandoned && !releasedConsumed -> {
+                        releasedEarly && !abandoned && !releasedConsumed -> {
                             latestOpenPlayer.value()
                         }
                     }

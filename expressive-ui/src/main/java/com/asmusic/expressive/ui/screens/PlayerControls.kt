@@ -9,7 +9,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,7 +31,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatShapes
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Share
@@ -62,7 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -81,6 +84,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -180,6 +184,8 @@ internal fun PlayerStage(
     pulse: MusicPulseState?,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onOpenArtist: (() -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -195,14 +201,17 @@ internal fun PlayerStage(
     }
     val previousShape = rememberMorphingShape(skipShapes.first, reduceMotion)
     val nextShape = rememberMorphingShape(skipShapes.second, reduceMotion)
-    BoxWithConstraints(modifier = modifier.fillMaxWidth().clipToBounds()) {
+    // No clip on the stage/lane: the giant buttons scale up with playback energy and morph
+    // between MaterialShapes, so clipping to the lane cuts their top/bottom edges. The window
+    // itself keeps the intended two-thirds reveal at the left/right screen edges.
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val shapeSize = (maxWidth * 0.42f).coerceIn(124.dp, 196.dp)
         val visibleWidth = shapeSize * 2f / 3f
         val hiddenOffset = shapeSize / 3f
         val iconShift = shapeSize / 6f
         val iconSize = (shapeSize * 0.24f).coerceIn(32.dp, 42.dp)
-        val lanePadding = visibleWidth + 10.dp
-        Box(Modifier.fillMaxWidth().height(shapeSize).clipToBounds()) {
+        val lanePadding = visibleWidth + 16.dp
+        Box(Modifier.fillMaxWidth().height(shapeSize)) {
             GiantSkipButton(
                 icon = Icons.Rounded.SkipPrevious,
                 contentDescription = "上一首",
@@ -238,7 +247,7 @@ internal fun PlayerStage(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             )
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = lanePadding, vertical = 8.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = lanePadding, vertical = 4.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -249,24 +258,84 @@ internal fun PlayerStage(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val supporting =
-                    listOf(track.artist, track.album)
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .joinToString(" · ")
-                if (supporting.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = supporting,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
+                if (track.artist.isNotBlank()) {
+                    Spacer(Modifier.height(5.dp))
+                    PlayerCreditChip(
+                        text = track.artist,
+                        icon = Icons.Rounded.Person,
+                        contentDescription = "查看歌手：${track.artist}",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                        onClick = onOpenArtist,
+                    )
+                }
+                if (track.album.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    PlayerCreditChip(
+                        text = track.album,
+                        icon = Icons.Rounded.Album,
+                        contentDescription = "查看专辑：${track.album}",
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        onClick = onOpenAlbum,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PlayerCreditChip(
+    text: String,
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier =
+            modifier
+                .height(32.dp)
+                .expressivePressScale(interactionSource, enabled = onClick != null)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(containerColor)
+                .then(
+                    if (onClick != null) {
+                        Modifier
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = LocalIndication.current,
+                                role = Role.Button,
+                                onClick = onClick,
+                            ).semantics(mergeDescendants = true) { this.contentDescription = contentDescription }
+                    } else {
+                        Modifier
+                    },
+                ).padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = contentColor,
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
         }
     }
 }
@@ -388,10 +457,14 @@ internal fun PlayerBottomDock(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ExpressiveIconButton(onClick = onOpenComments, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        // Filled ChatBubble matches the filled Subtitles/Download/Share set. Its
+                        // tail makes the bubble's visual mass sit ~1.7dp above the 24dp grid
+                        // center, so nudge it down optically to share the row's horizontal axis.
                         Icon(
-                            Icons.Rounded.ChatBubbleOutline,
+                            Icons.Rounded.ChatBubble,
                             contentDescription = "查看评论",
                             tint = toolbarContent,
+                            modifier = Modifier.offset(y = 1.5.dp),
                         )
                     }
                     ExpressiveIconButton(onClick = onOpenLyrics, modifier = Modifier.weight(1f).fillMaxHeight()) {
