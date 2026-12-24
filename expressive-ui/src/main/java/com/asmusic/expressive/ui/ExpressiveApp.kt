@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
@@ -110,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import com.asmusic.expressive.ui.components.CoverArt
 import com.asmusic.expressive.ui.components.ExpressivePlayButton
 import com.asmusic.expressive.ui.components.MiniLyricTicker
+import com.asmusic.expressive.ui.components.ScrubTimeBubble
 import com.asmusic.expressive.ui.components.ShapedIconButton
 import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.design.ExpressiveShapes
@@ -142,7 +142,6 @@ import com.asmusic.expressive.ui.screens.SearchScreen
 import com.asmusic.expressive.ui.screens.SelfCheckScreen
 import com.asmusic.expressive.ui.screens.SettingsScreen
 import com.asmusic.expressive.ui.screens.StatsScreen
-import com.asmusic.expressive.ui.screens.formatTime
 import com.asmusic.expressive.ui.screens.rememberLoad
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -224,6 +223,11 @@ private fun AppShell(
         }
     }
     val activeRoute = state.backStack.lastOrNull()
+    // A transient message belongs to the screen that raised it; dismiss it as soon as the user
+    // switches tabs or pushes/pops a route so it never blocks interaction on the next screen.
+    LaunchedEffect(state.tab, state.backStack.size) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+    }
     val sheetScope = rememberCoroutineScope()
     val sheet = remember(sheetScope) { PlayerSheetState(sheetScope) }
     var miniBarBounds by remember { mutableStateOf<Rect?>(null) }
@@ -278,11 +282,15 @@ private fun AppShell(
                 } else {
                     (maxWidth * 0.42f).coerceAtLeast(280.dp)
                 }
+            // Floating bottom stack is taller than the old docked bar: keep transient messages
+            // above both the mini dock and the inset navigation bar so they never cover controls.
+            val floatingNavInset = if (activeRoute == null) 92.dp else 0.dp
+            val miniDockInset = if (state.player.current != null) 72.dp else 0.dp
             val baseSnackbarPadding =
                 if (state.playerExpanded) {
                     20.dp
                 } else if (!wide) {
-                    102.dp
+                    (floatingNavInset + miniDockInset + 12.dp).coerceAtLeast(16.dp)
                 } else {
                     96.dp
                 }
@@ -428,23 +436,36 @@ private fun AppNavigationBar(
     selectedTab: AppTab,
     onSelect: (AppTab) -> Unit,
 ) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    // Floating dock sibling: inset from the edges, shadowless tonal surface, restrained top
+    // shoulders and the large rounded base matching the system shape scale (12dp / 28dp).
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+        shape = ExpressiveShapes.floatingNavigationBarShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
-        AppTab.entries.forEach { tab ->
-            val selected = tab == selectedTab
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelect(tab) },
-                icon = {
-                    Icon(
-                        imageVector = tabIcon(tab, selected),
-                        contentDescription = null,
-                    )
-                },
-                label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
-            )
+        NavigationBar(
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 0.dp,
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        ) {
+            AppTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { onSelect(tab) },
+                    icon = {
+                        Icon(
+                            imageVector = tabIcon(tab, selected),
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                )
+            }
         }
     }
 }
@@ -604,6 +625,7 @@ private fun MiniPlayerBar(
         }
     var scrubbing by remember(track.key) { mutableStateOf(false) }
     var scrubFraction by remember(track.key) { mutableFloatStateOf(0f) }
+    var bubbleShape by remember(track.key) { mutableStateOf(ExpressiveShapes.randomBubbleShape()) }
     var barWidthPx by remember { mutableIntStateOf(1) }
     val shownFraction = (if (scrubbing) scrubFraction else liveFraction).coerceIn(0f, 1f)
     val fillFraction by
@@ -631,9 +653,9 @@ private fun MiniPlayerBar(
     val latestOpenPlayer = rememberUpdatedState<() -> Unit> { controller.openPlayer() }
     val haptic = LocalHapticFeedback.current
     val barDensity = LocalDensity.current
-    val bubbleWidth = 148.dp
-    val bubbleHeight = 46.dp
-    val bubbleGap = 12.dp
+    val bubbleWidth = 136.dp
+    val bubbleHeight = 84.dp
+    val bubbleGap = 10.dp
     val barGestureModifier =
         Modifier
             .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
@@ -644,6 +666,7 @@ private fun MiniPlayerBar(
                     var releasedEarly = false
                     var releasedConsumed = false
                     var abandoned = false
+                    var lastX = down.position.x
                     // The timeout only guards the pre-drag detection loop. Once a vertical drag
                     // starts we leave the timeout scope before tracking it, otherwise any slow
                     // swipe longer than longPressTimeout gets cancelled mid-drag and leaves the
@@ -657,6 +680,7 @@ private fun MiniPlayerBar(
                                     abandoned = true
                                     break
                                 }
+                                lastX = change.position.x
                                 if (!change.pressed) {
                                     releasedEarly = true
                                     releasedConsumed = change.isConsumed
@@ -664,11 +688,13 @@ private fun MiniPlayerBar(
                                 }
                                 val dx = change.position.x - down.position.x
                                 val dy = change.position.y - down.position.y
-                                if (abs(dy) > viewConfiguration.touchSlop && abs(dy) > abs(dx)) {
+                                if (dy < 0f && -dy > viewConfiguration.touchSlop && -dy > abs(dx)) {
                                     dragChange = change
                                     break
                                 }
-                                if (abs(dx) > viewConfiguration.touchSlop || abs(dy) > viewConfiguration.touchSlop) {
+                                // Real thumbs roll while holding: only a deliberate sideways swipe
+                                // or downward pull cancels the long press, not normal finger jitter.
+                                if (abs(dx) > viewConfiguration.touchSlop * 2.5f || dy > viewConfiguration.touchSlop * 2.5f) {
                                     abandoned = true
                                     break
                                 }
@@ -711,21 +737,26 @@ private fun MiniPlayerBar(
                         timedOut && !releasedEarly && !abandoned -> {
                             if (latestDuration.value > 0L) {
                                 val baseFraction = latestFraction.value
-                                val dragOriginX = down.position.x
+                                val dragOriginX = lastX
+                                bubbleShape = ExpressiveShapes.randomBubbleShape(exclude = bubbleShape)
                                 scrubbing = true
                                 scrubFraction = baseFraction
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    change.consume()
-                                    if (!change.pressed) break
-                                    scrubFraction =
-                                        (baseFraction + (change.position.x - dragOriginX) / barWidthPx)
-                                            .coerceIn(0f, 1f)
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        change.consume()
+                                        if (!change.pressed) break
+                                        scrubFraction =
+                                            (baseFraction + (change.position.x - dragOriginX) / barWidthPx)
+                                                .coerceIn(0f, 1f)
+                                    }
+                                    latestOnSeek.value(scrubFraction)
+                                } finally {
+                                    // Always restore layer three, even if the gesture coroutine is cancelled.
+                                    scrubbing = false
                                 }
-                                latestOnSeek.value(scrubFraction)
-                                scrubbing = false
                             }
                         }
 
@@ -925,24 +956,13 @@ private fun MiniPlayerBar(
                     fadeOut(tween(if (reduceMotion) 0 else 90)) +
                         scaleOut(tween(if (reduceMotion) 0 else 110), targetScale = 0.9f),
             ) {
-                Surface(
-                    modifier = Modifier.width(bubbleWidth).height(bubbleHeight),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 2.dp,
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val shownPosition = (duration * shownFraction).toLong()
-                        Text(
-                            text = "${formatTime(shownPosition)} / ${formatTime(duration)}",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Clip,
-                        )
-                    }
-                }
+                ScrubTimeBubble(
+                    positionMs = (duration * shownFraction).toLong(),
+                    durationMs = duration,
+                    shape = bubbleShape.toExpressiveShape(),
+                    width = bubbleWidth,
+                    height = bubbleHeight,
+                )
             }
         }
     }

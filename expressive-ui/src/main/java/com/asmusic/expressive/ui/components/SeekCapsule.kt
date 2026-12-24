@@ -27,8 +27,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,12 +54,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.asmusic.expressive.ui.design.ExpressiveShapes
 import com.asmusic.expressive.ui.design.LocalReduceMotion
-import com.asmusic.expressive.ui.screens.formatTime
+import com.asmusic.expressive.ui.design.toExpressiveShape
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -91,9 +89,9 @@ fun SeekCapsule(
     iconSize: Dp = 34.dp,
     scrubScale: Float = 1.04f,
     handleHeightFraction: Float = 0.42f,
-    bubbleWidth: Dp = 124.dp,
-    bubbleHeight: Dp = 34.dp,
-    bubbleGap: Dp = 8.dp,
+    bubbleWidth: Dp = 136.dp,
+    bubbleHeight: Dp = 84.dp,
+    bubbleGap: Dp = 10.dp,
     reserveBubbleSpace: Boolean = true,
     semanticsDescription: String? = null,
 ) {
@@ -109,6 +107,7 @@ fun SeekCapsule(
     var pressed by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var bubbleShape by remember { mutableStateOf(ExpressiveShapes.randomBubbleShape()) }
     val shownFraction = (if (scrubbing) scrubFraction else liveFraction).coerceIn(0f, 1f)
     val latestFraction by rememberUpdatedState(liveFraction)
     val latestDuration by rememberUpdatedState(duration)
@@ -158,7 +157,11 @@ fun SeekCapsule(
                                         releasedBeforeLongPress = true
                                         break
                                     }
-                                    if ((change.position - startPosition).getDistance() > viewConfiguration.touchSlop) {
+                                    // Real thumbs roll slightly while holding; keep the long press alive
+                                    // through normal jitter instead of cancelling at the strict slop.
+                                    if ((change.position - startPosition).getDistance() >
+                                        viewConfiguration.touchSlop * 2.5f
+                                    ) {
                                         abandoned = true
                                         break
                                     }
@@ -167,6 +170,7 @@ fun SeekCapsule(
                             } == null
                         if (timedOut && !releasedBeforeLongPress && !abandoned) {
                             if (latestDuration > 0L) {
+                                bubbleShape = ExpressiveShapes.randomBubbleShape(exclude = bubbleShape)
                                 scrubbing = true
                                 scrubFraction = latestFraction
                                 while (true) {
@@ -218,6 +222,7 @@ fun SeekCapsule(
                 )
         }
     val density = LocalDensity.current
+    val bubbleVisualShape = bubbleShape.toExpressiveShape()
     val rootHeight = if (reserveBubbleSpace) bubbleHeight + bubbleGap + capsuleHeight else capsuleHeight
     val bubbleOverflowY = if (reserveBubbleSpace) 0.dp else -(bubbleHeight + bubbleGap)
     val bubbleOverflowPx = with(density) { bubbleOverflowY.roundToPx() }
@@ -242,24 +247,13 @@ fun SeekCapsule(
                 fadeOut(tween(if (reduceMotion) 0 else 90)) +
                     scaleOut(tween(if (reduceMotion) 0 else 110), targetScale = 0.9f),
         ) {
-            Surface(
-                modifier = Modifier.width(bubbleWidth).height(bubbleHeight),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val shownPosition = (duration * shownFraction).toLong()
-                    Text(
-                        text = "${formatTime(shownPosition)} / ${formatTime(duration)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                    )
-                }
-            }
+            ScrubTimeBubble(
+                positionMs = (duration * shownFraction).toLong(),
+                durationMs = duration,
+                shape = bubbleVisualShape,
+                width = bubbleWidth,
+                height = bubbleHeight,
+            )
         }
         Box(
             modifier =

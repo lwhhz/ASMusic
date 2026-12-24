@@ -1,5 +1,6 @@
 package com.asmusic.expressive.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import com.asmusic.expressive.ui.port.ArtworkPort
 import com.asmusic.expressive.ui.port.CatalogPort
 import com.asmusic.expressive.ui.port.CoverColorModeUi
@@ -578,6 +580,71 @@ class ExpressiveAppRobolectricTest {
         rule.waitUntil(timeoutMillis = 10_000) {
             rule.mainClock.advanceTimeBy(64)
             !seed.preferences.value.lyricsImmersive
+        }
+    }
+
+    @Test
+    fun miniPlayerLongPressHidesLayerThreeAndShowsScrubBubble() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        val bar = rule.onNodeWithContentDescription("迷你播放器")
+        bar.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+
+        // Layer three (title/artist/lyrics/controls) is cleared while the scrub bubble floats outside.
+        waitForText("总长 3:34")
+        assertTrue(
+            "layer three should be hidden while scrubbing",
+            rule.onAllNodesWithText("夜航信号").fetchSemanticsNodes().isEmpty(),
+        )
+
+        bar.performTouchInput { moveTo(Offset(width * 0.75f, height / 2f)) }
+        rule.mainClock.advanceTimeBy(80)
+        bar.performTouchInput { up() }
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithText("总长 3:34").fetchSemanticsNodes().isEmpty() &&
+                rule.onAllNodesWithText("夜航信号").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.runOnIdle {
+            assertTrue(
+                "expected scrub seek near 25%, got ${seed.progress.value.positionMs}",
+                seed.progress.value.positionMs in 45_000L..65_000L,
+            )
+        }
+    }
+
+    @Test
+    fun playerCapsuleLongPressShowsScrubBubbleAndSeeks() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onNodeWithContentDescription("迷你播放器").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("正在播放")
+
+        val capsule = rule.onNodeWithContentDescription("暂停")
+        capsule.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        waitForText("总长 3:34")
+        assertTrue(rule.onAllNodesWithText("夜航信号").fetchSemanticsNodes().isNotEmpty())
+
+        capsule.performTouchInput { moveTo(Offset(width * 0.8f, height / 2f)) }
+        rule.mainClock.advanceTimeBy(80)
+        capsule.performTouchInput { up() }
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithText("总长 3:34").fetchSemanticsNodes().isEmpty()
+        }
+        rule.runOnIdle {
+            assertTrue(
+                "expected scrub seek near 80%, got ${seed.progress.value.positionMs}",
+                seed.progress.value.positionMs > 150_000L,
+            )
         }
     }
 

@@ -76,6 +76,18 @@ class MusicPulseAndSheetTest {
     }
 
     @Test
+    fun randomBubbleShapeStaysInPoolAndAvoidsRepeatingPrevious() {
+        val first = ExpressiveShapes.randomBubbleShape(random = Random(7))
+        assertTrue(first in ExpressiveShapes.bubblePool)
+        assertSame(first, ExpressiveShapes.randomBubbleShape(random = Random(7)))
+        repeat(20) { index ->
+            val next = ExpressiveShapes.randomBubbleShape(exclude = first, random = Random(11 + index))
+            assertNotEquals(first, next)
+            assertTrue(next in ExpressiveShapes.bubblePool)
+        }
+    }
+
+    @Test
     fun skipPairDrawsDistinctShapesAndAvoidsPreviousPair() {
         val pool = ExpressiveShapes.skipShapePool
         val random = Random(20261224)

@@ -145,6 +145,19 @@ object ExpressiveShapes {
             MaterialShapes.Sunny,
         )
 
+    /** Pickable silhouettes for the scrubbing time bubbles (static per long press, never morphed). */
+    val bubblePool: List<RoundedPolygon> =
+        listOf(
+            MaterialShapes.Cookie4Sided,
+            MaterialShapes.Cookie6Sided,
+            MaterialShapes.Cookie7Sided,
+            MaterialShapes.Cookie9Sided,
+            MaterialShapes.Cookie12Sided,
+            MaterialShapes.PuffyDiamond,
+            MaterialShapes.Slanted,
+            MaterialShapes.Sunny,
+        )
+
     /** Decorative halos placed behind hero artwork. */
     val haloPool: List<RoundedPolygon> =
         listOf(
@@ -174,9 +187,16 @@ object ExpressiveShapes {
             RoundedCornerShape(topStart = 18.dp, topEnd = 10.dp, bottomEnd = 32.dp, bottomStart = 32.dp),
         )
 
-    /** Dock bar silhouette: large top shoulders with an uneven lower corner. */
+    /** Dock bar silhouette: large top shoulders with both lower corners tucked in. */
     val playerBarShape: Shape =
-        RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomEnd = 12.dp, bottomStart = 28.dp)
+        RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomEnd = 12.dp, bottomStart = 12.dp)
+
+    /**
+     * Floating navigation bar silhouette: the inverse of [playerBarShape], with restrained top
+     * shoulders and the familiar large rounded base so it reads as a floating sibling of the dock.
+     */
+    val floatingNavigationBarShape: Shape =
+        RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomEnd = 28.dp, bottomStart = 28.dp)
 
     /**
      * Adaptive rounded rectangles for wide, size-varying surfaces where a MaterialShape polygon
@@ -213,6 +233,15 @@ object ExpressiveShapes {
     fun chip(key: String): RoundedPolygon = pick(chipPool, key, "chip")
 
     fun halo(key: String): RoundedPolygon = pick(haloPool, key, "halo")
+
+    fun randomBubbleShape(
+        exclude: RoundedPolygon? = null,
+        random: kotlin.random.Random = kotlin.random.Random.Default,
+    ): RoundedPolygon {
+        val pool = bubblePool
+        val candidates = pool.filter { it != exclude }.ifEmpty { pool }
+        return candidates[random.nextInt(candidates.size)]
+    }
 
     fun skipPair(
         exclude: Pair<RoundedPolygon, RoundedPolygon>? = null,

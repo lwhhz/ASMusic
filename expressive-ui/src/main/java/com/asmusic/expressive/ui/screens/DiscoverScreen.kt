@@ -12,14 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -40,6 +37,7 @@ import com.asmusic.expressive.ui.AppRoute
 import com.asmusic.expressive.ui.AppUiState
 import com.asmusic.expressive.ui.components.EmptyBlock
 import com.asmusic.expressive.ui.components.ErrorBlock
+import com.asmusic.expressive.ui.components.ExpressiveScrollableSegmentedControl
 import com.asmusic.expressive.ui.components.LoadingBlock
 import com.asmusic.expressive.ui.components.PageTitle
 import com.asmusic.expressive.ui.components.PlaylistCard
@@ -158,32 +156,12 @@ fun DiscoverScreen(
                 )
             }
             item(key = "categories") {
-                LazyRow(
+                ExpressiveScrollableSegmentedControl(
+                    options = PLAYLIST_CATEGORIES,
+                    selected = category,
+                    onSelect = { item -> if (item != category) category = item },
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = AppSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(PLAYLIST_CATEGORIES, key = { it }) { item ->
-                        FilterChip(
-                            selected = item == category,
-                            onClick = { if (item != category) category = item },
-                            label = { Text(item) },
-                            leadingIcon =
-                                if (item == category) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                            modifier = Modifier.height(40.dp),
-                        )
-                    }
-                }
+                )
             }
             when {
                 loading -> {
