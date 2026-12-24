@@ -1,10 +1,8 @@
 package com.kyant.backdrop.catalog
 
-import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import com.kyant.backdrop.catalog.appstore.music.MusicPlatform
 import com.kyant.backdrop.catalog.appstore.music.PlatformLoginChannel
 import com.kyant.backdrop.catalog.appstore.music.QrLoginStatus
@@ -33,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * 失败一律降级为 [QrState.Failed]，不会把异常抛到 UI。
  */
 internal class NeteaseQrChannel(
-    private val bridge: MusicBridgeImpl
+    private val bridge: MusicBridgeImpl,
 ) : PlatformLoginChannel {
     override val platform: MusicPlatform = MusicPlatform.Netease
 
@@ -44,8 +42,9 @@ internal class NeteaseQrChannel(
     }
 
     override suspend fun checkQr(key: String): QrLoginStatus {
-        val status = runCatching { bridge.qrCheck(key) }.getOrNull()
-            ?: return QrLoginStatus(QrState.Failed, "网络异常，请重试")
+        val status =
+            runCatching { bridge.qrCheck(key) }.getOrNull()
+                ?: return QrLoginStatus(QrState.Failed, "网络异常，请重试")
         // 跨模块的 val 不能被智能转换，先取到本地变量。
         val cookie = status.cookie
         return when {
@@ -53,9 +52,18 @@ internal class NeteaseQrChannel(
                 runCatching { bridge.applyCookie(cookie) }
                 QrLoginStatus(QrState.Confirmed, "登录成功", cookie)
             }
-            status.isExpired -> QrLoginStatus(QrState.Expired, "二维码已过期，请重新获取")
-            status.code == 802 -> QrLoginStatus(QrState.Scanned, "已扫码，请在手机端确认")
-            else -> QrLoginStatus(QrState.Waiting, "等待扫码…")
+
+            status.isExpired -> {
+                QrLoginStatus(QrState.Expired, "二维码已过期，请重新获取")
+            }
+
+            status.code == 802 -> {
+                QrLoginStatus(QrState.Scanned, "已扫码，请在手机端确认")
+            }
+
+            else -> {
+                QrLoginStatus(QrState.Waiting, "等待扫码…")
+            }
         }
     }
 
@@ -71,9 +79,8 @@ internal class NodeQrChannel(
     private val onConfirmed: (MusicPlatform, QrLoginStatus) -> Unit,
     private val onLogout: (MusicPlatform) -> Unit,
     /** 首次使用时按需拉起内置 Node 服务，并等该平台的上游就绪。 */
-    private val ensureService: suspend () -> Boolean
+    private val ensureService: suspend () -> Boolean,
 ) : PlatformLoginChannel {
-
     override suspend fun createQr(): QrPayload? {
         // 关键：内置服务平时只在「播放取流」时才会被拉起，登录入口必须自己按需启动，
         // 否则刚开 App 时 127.0.0.1:32124 / 32125 还没有人监听。
@@ -89,11 +96,12 @@ internal class NodeQrChannel(
 
     override fun lastError(): String? = error
 
-    private suspend fun createQrInternal(): QrPayload? = when (platform) {
-        MusicPlatform.QQMusic -> createQqQr()
-        MusicPlatform.Kugou -> createKugouQr()
-        MusicPlatform.Netease, MusicPlatform.Local -> null
-    }
+    private suspend fun createQrInternal(): QrPayload? =
+        when (platform) {
+            MusicPlatform.QQMusic -> createQqQr()
+            MusicPlatform.Kugou -> createKugouQr()
+            MusicPlatform.Netease, MusicPlatform.Local -> null
+        }
 
     override suspend fun checkQr(key: String): QrLoginStatus {
         val result = checkQrInternal(key)
@@ -103,12 +111,13 @@ internal class NodeQrChannel(
         return result
     }
 
-    private suspend fun checkQrInternal(key: String): QrLoginStatus = when (platform) {
-        MusicPlatform.QQMusic -> checkQqQr(key)
-        MusicPlatform.Kugou -> checkKugouQr(key)
-        MusicPlatform.Netease -> QrLoginStatus(QrState.Failed, "通道不支持")
-        MusicPlatform.Local -> QrLoginStatus(QrState.Failed, "本地平台无需登录")
-    }
+    private suspend fun checkQrInternal(key: String): QrLoginStatus =
+        when (platform) {
+            MusicPlatform.QQMusic -> checkQqQr(key)
+            MusicPlatform.Kugou -> checkKugouQr(key)
+            MusicPlatform.Netease -> QrLoginStatus(QrState.Failed, "通道不支持")
+            MusicPlatform.Local -> QrLoginStatus(QrState.Failed, "本地平台无需登录")
+        }
 
     override fun logout() = onLogout(platform)
 
@@ -124,14 +133,17 @@ internal class NodeQrChannel(
     }
 
     private suspend fun checkQqQr(key: String): QrLoginStatus {
-        val payload = runCatching { JSONObject(key) }.getOrNull()
-            ?: return QrLoginStatus(QrState.Failed, "二维码参数异常")
-        val body = JSONObject()
-            .put("ptqrtoken", payload.optString("t"))
-            .put("qrsig", payload.optString("s"))
-            .toString()
-        val json = NodeHttp.postJson(baseUrl + "/user/checkQQLoginQr", body)
-            ?: return QrLoginStatus(QrState.Failed, "本地服务无响应")
+        val payload =
+            runCatching { JSONObject(key) }.getOrNull()
+                ?: return QrLoginStatus(QrState.Failed, "二维码参数异常")
+        val body =
+            JSONObject()
+                .put("ptqrtoken", payload.optString("t"))
+                .put("qrsig", payload.optString("s"))
+                .toString()
+        val json =
+            NodeHttp.postJson(baseUrl + "/user/checkQQLoginQr", body)
+                ?: return QrLoginStatus(QrState.Failed, "本地服务无响应")
         val ok = json.optBoolean("isOk", false)
         val refresh = json.optBoolean("refresh", false)
         val message = json.optString("message")
@@ -147,13 +159,21 @@ internal class NodeQrChannel(
                     credential = credential,
                     nickname = profile?.optString("nickname")?.takeIf { it.isNotBlank() } ?: "QQ 音乐用户",
                     avatarUrl = profile?.optString("avatar")?.takeIf { it.isNotBlank() },
-                    userId = profile?.optString("uin").orEmpty()
+                    userId = profile?.optString("uin").orEmpty(),
                 )
             }
-            refresh || message.contains("失效") -> QrLoginStatus(QrState.Expired, "二维码已失效，请重新获取")
-            message.contains("确认") || message.contains("扫描") ->
+
+            refresh || message.contains("失效") -> {
+                QrLoginStatus(QrState.Expired, "二维码已失效，请重新获取")
+            }
+
+            message.contains("确认") || message.contains("扫描") -> {
                 QrLoginStatus(QrState.Scanned, "已扫码，请在手机端确认")
-            else -> QrLoginStatus(QrState.Waiting, "等待扫码…")
+            }
+
+            else -> {
+                QrLoginStatus(QrState.Waiting, "等待扫码…")
+            }
         }
     }
 
@@ -170,8 +190,9 @@ internal class NodeQrChannel(
 
     private suspend fun checkKugouQr(key: String): QrLoginStatus {
         val encoded = URLEncoder.encode(key, "UTF-8")
-        val json = NodeHttp.get(baseUrl + "/login/qr/check?key=" + encoded + "&_t=" + System.currentTimeMillis())
-            ?: return QrLoginStatus(QrState.Failed, "本地服务无响应")
+        val json =
+            NodeHttp.get(baseUrl + "/login/qr/check?key=" + encoded + "&_t=" + System.currentTimeMillis())
+                ?: return QrLoginStatus(QrState.Failed, "本地服务无响应")
         val data = json.optJSONObject("data")
         return when (data?.optInt("status", -1) ?: -1) {
             4 -> {
@@ -179,22 +200,35 @@ internal class NodeQrChannel(
                 val userId = data.optString("userid")
                 val credential = "token=" + token + ";userid=" + userId
                 // 补资料设 4s 上限：不能因为它把"已确认"状态卡住。
-                val profile = withTimeoutOrNull(4_000L) {
-                    runCatching { fetchKugouProfile(credential) }.getOrNull()
-                }
+                val profile =
+                    withTimeoutOrNull(4_000L) {
+                        runCatching { fetchKugouProfile(credential) }.getOrNull()
+                    }
                 QrLoginStatus(
                     state = QrState.Confirmed,
                     message = "登录成功",
                     credential = credential,
                     nickname = profile?.first ?: "酷狗音乐用户",
                     avatarUrl = profile?.second,
-                    userId = userId
+                    userId = userId,
                 )
             }
-            2 -> QrLoginStatus(QrState.Scanned, "已扫码，请在手机端确认")
-            1 -> QrLoginStatus(QrState.Waiting, "等待扫码…")
-            0 -> QrLoginStatus(QrState.Expired, "二维码已过期，请重新获取")
-            else -> QrLoginStatus(QrState.Waiting, "等待扫码…")
+
+            2 -> {
+                QrLoginStatus(QrState.Scanned, "已扫码，请在手机端确认")
+            }
+
+            1 -> {
+                QrLoginStatus(QrState.Waiting, "等待扫码…")
+            }
+
+            0 -> {
+                QrLoginStatus(QrState.Expired, "二维码已过期，请重新获取")
+            }
+
+            else -> {
+                QrLoginStatus(QrState.Waiting, "等待扫码…")
+            }
         }
     }
 
@@ -213,50 +247,87 @@ internal class NodeQrChannel(
         if (value.isNullOrBlank()) return null
         val comma = value.indexOf(',')
         if (comma <= 0) return null
-        val bytes = runCatching { Base64.decode(value.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
-            ?: return null
-        return runCatching {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
+        val payload = value.substring(comma + 1)
+        if (payload.length > 1_500_000) return null
+        val bytes =
+            runCatching { Base64.decode(payload, Base64.DEFAULT) }.getOrNull()
+                ?: return null
+        return RemoteImageDecoder.decode(bytes, 1024)
     }
 }
 
 /** 只连本机 Node 服务的极简 HTTP 客户端。 */
 internal object NodeHttp {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private const val TOKEN_HEADER = "X-ASMusic-Token"
+    private val client =
+        OkHttpClient
+            .Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
 
-    suspend fun get(url: String): JSONObject? = withContext(Dispatchers.IO) {
-        runCatching {
-            client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                JSONObject(response.body?.string() ?: return@use null)
-            }
-        }.onFailure { Log.w("NodeHttp", "GET " + url + " failed: " + it.message) }.getOrNull()
-    }
+    private fun Request.Builder.authorized(): Request.Builder =
+        apply {
+            NodeRuntime.touch()
+            NodeProcess.authToken?.let { header(TOKEN_HEADER, it) }
+        }
 
-    suspend fun getText(url: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                response.body?.string()
-            }
-        }.getOrNull()
-    }
+    suspend fun get(url: String): JSONObject? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                client
+                    .newCall(
+                        Request
+                            .Builder()
+                            .url(url)
+                            .get()
+                            .authorized()
+                            .build(),
+                    ).execute()
+                    .use { response ->
+                        if (!response.isSuccessful) return@use null
+                        JSONObject(response.body?.string() ?: return@use null)
+                    }
+            }.onFailure { Log.w("NodeHttp", "GET failed: " + it.javaClass.simpleName) }.getOrNull()
+        }
 
-    suspend fun postJson(url: String, body: String): JSONObject? = withContext(Dispatchers.IO) {
-        runCatching {
-            val request = Request.Builder()
-                .url(url)
-                .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                JSONObject(response.body?.string() ?: return@use null)
-            }
-        }.onFailure { Log.w("NodeHttp", "POST " + url + " failed: " + it.message) }.getOrNull()
-    }
+    suspend fun getText(url: String): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                client
+                    .newCall(
+                        Request
+                            .Builder()
+                            .url(url)
+                            .get()
+                            .authorized()
+                            .build(),
+                    ).execute()
+                    .use { response ->
+                        if (!response.isSuccessful) return@use null
+                        response.body?.string()
+                    }
+            }.getOrNull()
+        }
+
+    suspend fun postJson(
+        url: String,
+        body: String,
+    ): JSONObject? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val request =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                        .authorized()
+                        .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    JSONObject(response.body?.string() ?: return@use null)
+                }
+            }.onFailure { Log.w("NodeHttp", "POST failed: " + it.javaClass.simpleName) }.getOrNull()
+        }
 }

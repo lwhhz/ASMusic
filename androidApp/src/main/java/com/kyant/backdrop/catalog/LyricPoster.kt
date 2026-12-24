@@ -24,7 +24,6 @@ import com.kyant.backdrop.catalog.appstore.music.PosterConfig
  * card. Top-right: account avatar + nickname.
  */
 object LyricPoster {
-
     private const val W = 1080
     private const val H = 1920
 
@@ -37,7 +36,7 @@ object LyricPoster {
         cover: Bitmap?,
         avatar: Bitmap?,
         nickname: String?,
-        posterConfig: PosterConfig = PosterConfig()
+        posterConfig: PosterConfig = PosterConfig(),
     ): Bitmap {
         val W = posterConfig.ratio.widthPx
         val H = posterConfig.ratio.heightPx
@@ -61,13 +60,14 @@ object LyricPoster {
                 srcW = cover.width
                 srcH = (srcW / targetAspect).toInt().coerceAtLeast(1)
             }
-            val cropped = Bitmap.createBitmap(
-                cover,
-                (cover.width - srcW) / 2,
-                (cover.height - srcH) / 2,
-                srcW,
-                srcH
-            )
+            val cropped =
+                Bitmap.createBitmap(
+                    cover,
+                    (cover.width - srcW) / 2,
+                    (cover.height - srcH) / 2,
+                    srcW,
+                    srcH,
+                )
             val wash = gaussianBlur(cropped, W, H, posterConfig.blurLevel)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             canvas.drawBitmap(wash, 0f, 0f, paint)
@@ -81,10 +81,11 @@ object LyricPoster {
         canvas.drawColor(Color.argb(150, 8, 8, 12))
 
         // ---- top-right account chip ----
-        val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 34f
-        }
+        val namePaint =
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 34f
+            }
         if (posterConfig.showAvatar && (avatar != null || !nickname.isNullOrBlank())) {
             val nick = nickname?.takeIf { it.isNotBlank() } ?: "网易云用户"
             val textW = namePaint.measureText(nick)
@@ -92,15 +93,17 @@ object LyricPoster {
                 val size = 76
                 val left = W - 64 - textW - 20 - size
                 val top = 96f
-                val clip = android.graphics.Path().apply {
-                    addCircle(left + size / 2f, top + size / 2f, size / 2f, android.graphics.Path.Direction.CW)
-                }
+                val clip =
+                    android.graphics.Path().apply {
+                        addCircle(left + size / 2f, top + size / 2f, size / 2f, android.graphics.Path.Direction.CW)
+                    }
                 canvas.save()
                 canvas.clipPath(clip)
                 canvas.drawBitmap(
                     Bitmap.createScaledBitmap(avatar, size, size, true),
-                    left, top,
-                    Paint(Paint.FILTER_BITMAP_FLAG)
+                    left,
+                    top,
+                    Paint(Paint.FILTER_BITMAP_FLAG),
                 )
                 canvas.restore()
                 canvas.drawText(nick, left + size + 20, top + size / 2f + 12, namePaint)
@@ -112,34 +115,39 @@ object LyricPoster {
         // ---- center lyric ----
         // Hard-cap the line count here: StaticLayout.setMaxLines alone does not drop
         // explicit "\n" breaks, which is why "1 行" still rendered four.
-        val lyric = (line?.takeIf { it.isNotBlank() } ?: songName)
-            .split("\n")
-            .take(posterConfig.lyricLines.coerceIn(1, 4))
-            .joinToString("\n")
-        val lyricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 64f * posterConfig.fontScale
-            isFakeBoldText = true
-        }
-        val lyricLayout = StaticLayout.Builder
-            .obtain(lyric, 0, lyric.length, lyricPaint, W - 220)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setLineSpacing(18f, 1f)
-            .setMaxLines(posterConfig.lyricLines)
-            .setEllipsize(android.text.TextUtils.TruncateAt.END)
-            .build()
-        val translationLayout = translation?.takeIf { it.isNotBlank() && posterConfig.showTranslation }?.let { t ->
-            val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(215, 255, 255, 255)
-                textSize = 38f
+        val lyric =
+            (line?.takeIf { it.isNotBlank() } ?: songName)
+                .split("\n")
+                .take(posterConfig.lyricLines.coerceIn(1, 4))
+                .joinToString("\n")
+        val lyricPaint =
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 64f * posterConfig.fontScale
+                isFakeBoldText = true
             }
+        val lyricLayout =
             StaticLayout.Builder
-                .obtain(t, 0, t.length, p, W - 260)
+                .obtain(lyric, 0, lyric.length, lyricPaint, W - 220)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(10f, 1f)
-                .setMaxLines(3)
+                .setLineSpacing(18f, 1f)
+                .setMaxLines(posterConfig.lyricLines)
+                .setEllipsize(android.text.TextUtils.TruncateAt.END)
                 .build()
-        }
+        val translationLayout =
+            translation?.takeIf { it.isNotBlank() && posterConfig.showTranslation }?.let { t ->
+                val p =
+                    TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(215, 255, 255, 255)
+                        textSize = 38f
+                    }
+                StaticLayout.Builder
+                    .obtain(t, 0, t.length, p, W - 260)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(10f, 1f)
+                    .setMaxLines(3)
+                    .build()
+            }
         val textBlockH = lyricLayout.height + (translationLayout?.height?.plus(44) ?: 0)
         val lyricTop = (H * 0.42f) - textBlockH / 2f
         canvas.save()
@@ -156,11 +164,12 @@ object LyricPoster {
         // ---- bottom song info card ----
         if (!posterConfig.showInfoCard) {
             if (posterConfig.watermark.isNotBlank()) {
-                val wp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(150, 235, 235, 245)
-                    textSize = 30f
-                    textAlign = Paint.Align.CENTER
-                }
+                val wp =
+                    TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(150, 235, 235, 245)
+                        textSize = 30f
+                        textAlign = Paint.Align.CENTER
+                    }
                 canvas.drawText(posterConfig.watermark, W / 2f, H - 90f, wp)
             }
             return out
@@ -169,44 +178,50 @@ object LyricPoster {
         val cardRight = W - 72f
         val cardBottom = H - 210f
         val cardTop = cardBottom - 240f
-        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(120, 22, 22, 28)
-            style = Paint.Style.FILL
-        }
+        val cardPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(120, 22, 22, 28)
+                style = Paint.Style.FILL
+            }
         canvas.drawRoundRect(RectF(cardLeft, cardTop, cardRight, cardBottom), 44f, 44f, cardPaint)
         // Accent hairline tinted with the dominant cover color.
-        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(150, Color.red(dominant), Color.green(dominant), Color.blue(dominant))
-            strokeWidth = 3f
-            style = Paint.Style.STROKE
-        }
+        val accent =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(150, Color.red(dominant), Color.green(dominant), Color.blue(dominant))
+                strokeWidth = 3f
+                style = Paint.Style.STROKE
+            }
         canvas.drawRoundRect(RectF(cardLeft, cardTop, cardRight, cardBottom), 44f, 44f, accent)
 
         val coverSize = 160
         if (cover != null) {
             val left = cardLeft + 40
             val top = cardTop + 40
-            val path = android.graphics.Path().apply {
-                addRoundRect(RectF(left, top, left + coverSize, top + coverSize), 26f, 26f, android.graphics.Path.Direction.CW)
-            }
+            val path =
+                android.graphics.Path().apply {
+                    addRoundRect(RectF(left, top, left + coverSize, top + coverSize), 26f, 26f, android.graphics.Path.Direction.CW)
+                }
             canvas.save()
             canvas.clipPath(path)
             canvas.drawBitmap(
                 Bitmap.createScaledBitmap(cover, coverSize, coverSize, true),
-                left, top,
-                Paint(Paint.FILTER_BITMAP_FLAG)
+                left,
+                top,
+                Paint(Paint.FILTER_BITMAP_FLAG),
             )
             canvas.restore()
         }
-        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 44f
-            isFakeBoldText = true
-        }
-        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(200, 235, 235, 245)
-            textSize = 32f
-        }
+        val titlePaint =
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 44f
+                isFakeBoldText = true
+            }
+        val subPaint =
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(200, 235, 235, 245)
+                textSize = 32f
+            }
         val textX = cardLeft + 40 + coverSize + 32
         val maxTextW = cardRight - 32 - textX
         // Vertically centre the text block against the cover instead of using fixed
@@ -226,33 +241,51 @@ object LyricPoster {
         }
 
         // ---- brand line ----
-        val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(150, 235, 235, 245)
-            textSize = 30f
-            textAlign = Paint.Align.CENTER
-        }
+        val brandPaint =
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(150, 235, 235, 245)
+                textSize = 30f
+                textAlign = Paint.Align.CENTER
+            }
         if (posterConfig.watermark.isNotBlank()) {
             canvas.drawText(posterConfig.watermark, W / 2f, cardBottom + 76f, brandPaint)
         }
         return out
     }
 
-
     /**
      * Gaussian approximation: downscale, run three box-blur passes (a 3-pass box blur is
      * very close to a true Gaussian), then upscale. Cheap enough to run per share.
      */
-    private fun gaussianBlur(src: Bitmap, w: Int, h: Int, level: Int): Bitmap {
-        val factor = when (level) { 1 -> 0.09f; 3 -> 0.035f; else -> 0.055f }
+    private fun gaussianBlur(
+        src: Bitmap,
+        w: Int,
+        h: Int,
+        level: Int,
+    ): Bitmap {
+        val factor =
+            when (level) {
+                1 -> 0.09f
+                3 -> 0.035f
+                else -> 0.055f
+            }
         val sw = (w * factor).toInt().coerceAtLeast(8)
         val sh = (h * factor).toInt().coerceAtLeast(8)
         var small = Bitmap.createScaledBitmap(src, sw, sh, true)
-        val radius = when (level) { 1 -> 2; 3 -> 6; else -> 4 }
+        val radius =
+            when (level) {
+                1 -> 2
+                3 -> 6
+                else -> 4
+            }
         repeat(3) { small = boxBlur(small, radius) }
         return Bitmap.createScaledBitmap(small, w, h, true)
     }
 
-    private fun boxBlur(src: Bitmap, radius: Int): Bitmap {
+    private fun boxBlur(
+        src: Bitmap,
+        radius: Int,
+    ): Bitmap {
         val w = src.width
         val h = src.height
         val inPx = IntArray(w * h)
@@ -261,12 +294,17 @@ object LyricPoster {
         val outPx = IntArray(w * h)
         // horizontal
         for (y in 0 until h) {
-            var sumA = 0; var sumR = 0; var sumG = 0; var sumB = 0
+            var sumA = 0
+            var sumR = 0
+            var sumG = 0
+            var sumB = 0
             val row = y * w
             for (x in -radius..radius) {
                 val c = inPx[row + x.coerceIn(0, w - 1)]
-                sumA += c ushr 24 and 0xFF; sumR += c ushr 16 and 0xFF
-                sumG += c ushr 8 and 0xFF; sumB += c and 0xFF
+                sumA += c ushr 24 and 0xFF
+                sumR += c ushr 16 and 0xFF
+                sumG += c ushr 8 and 0xFF
+                sumB += c and 0xFF
             }
             val div = radius * 2 + 1
             for (x in 0 until w) {
@@ -281,11 +319,16 @@ object LyricPoster {
         }
         // vertical
         for (x in 0 until w) {
-            var sumA = 0; var sumR = 0; var sumG = 0; var sumB = 0
+            var sumA = 0
+            var sumR = 0
+            var sumG = 0
+            var sumB = 0
             for (y in -radius..radius) {
                 val c = tmp[y.coerceIn(0, h - 1) * w + x]
-                sumA += c ushr 24 and 0xFF; sumR += c ushr 16 and 0xFF
-                sumG += c ushr 8 and 0xFF; sumB += c and 0xFF
+                sumA += c ushr 24 and 0xFF
+                sumR += c ushr 16 and 0xFF
+                sumG += c ushr 8 and 0xFF
+                sumB += c and 0xFF
             }
             val div = radius * 2 + 1
             for (y in 0 until h) {
@@ -304,40 +347,58 @@ object LyricPoster {
     }
 
     /** Soft radial lights at scattered positions, all colors sampled from the cover. */
-    private fun drawAurora(canvas: Canvas, palette: List<Int>) {
-        val anchors = listOf(
-            floatArrayOf(W * .22f, H * .20f, W * .95f),
-            floatArrayOf(W * .86f, H * .36f, W * .85f),
-            floatArrayOf(W * .18f, H * .62f, W * .9f),
-            floatArrayOf(W * .72f, H * .80f, W * .95f)
-        )
+    private fun drawAurora(
+        canvas: Canvas,
+        palette: List<Int>,
+    ) {
+        val anchors =
+            listOf(
+                floatArrayOf(W * .22f, H * .20f, W * .95f),
+                floatArrayOf(W * .86f, H * .36f, W * .85f),
+                floatArrayOf(W * .18f, H * .62f, W * .9f),
+                floatArrayOf(W * .72f, H * .80f, W * .95f),
+            )
         palette.take(4).forEachIndexed { i, argb ->
             val (cx, cy, radius) = anchors[i % anchors.size]
-            val c = Color.argb(
-                150,
-                Color.red(argb), Color.green(argb), Color.blue(argb)
-            )
-            val shader = RadialGradient(
-                cx, cy, radius,
-                intArrayOf(c, Color.TRANSPARENT),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP
-            )
+            val c =
+                Color.argb(
+                    150,
+                    Color.red(argb),
+                    Color.green(argb),
+                    Color.blue(argb),
+                )
+            val shader =
+                RadialGradient(
+                    cx,
+                    cy,
+                    radius,
+                    intArrayOf(c, Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
             canvas.drawCircle(cx, cy, radius, paint)
         }
         // A subtle diagonal sheen from the dominant color for extra depth.
         val top = palette.first()
-        val sheen = LinearGradient(
-            0f, 0f, W.toFloat(), H.toFloat(),
-            Color.argb(60, Color.red(top), Color.green(top), Color.blue(top)),
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP
-        )
+        val sheen =
+            LinearGradient(
+                0f,
+                0f,
+                W.toFloat(),
+                H.toFloat(),
+                Color.argb(60, Color.red(top), Color.green(top), Color.blue(top)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP,
+            )
         canvas.drawRect(0f, 0f, W.toFloat(), H.toFloat(), Paint().apply { shader = sheen })
     }
 
-    private fun ellipsize(text: String, paint: TextPaint, maxWidth: Float): String {
+    private fun ellipsize(
+        text: String,
+        paint: TextPaint,
+        maxWidth: Float,
+    ): String {
         if (paint.measureText(text) <= maxWidth) return text
         var t = text
         while (t.length > 1 && paint.measureText("$t…") > maxWidth) {

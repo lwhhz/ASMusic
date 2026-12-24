@@ -264,6 +264,13 @@ fun FineTunePage(
                             "界面大小分八级预设，同时影响间距与控件尺寸。歌词卡片与沉浸式歌词不受影响，它们使用专属的字号设置。",
                             AS.caption()
                         )
+                        Spacer(Modifier.height(14.dp))
+                        SettingDivider()
+                        SettingSwitchRow(
+                            "减少动态效果",
+                            "开启后沉浸式歌词固定使用静态封面背景，卡片歌词流光也会停用；系统开启「移除动画」时自动等效开启",
+                            state.motionReduced
+                        ) { bridge.setReduceMotion(it) }
                     }
 
                     FineTuneGroup.Lyrics -> {
@@ -323,7 +330,7 @@ fun FineTunePage(
                         val importFont = rememberFontImport { bridge.setAmllFontFile(it) }
                         SettingSwitchRow(
                             "后台预加载",
-                            "播放时保持沉浸式歌词引擎常驻，进入更快；关闭可省 40–60 MB 内存",
+                            "默认关闭；开启后播放时保持沉浸式歌词引擎常驻，进入更快；关闭可省 40–60 MB 内存",
                             state.keepAmllWarm
                         ) { bridge.setKeepAmllWarm(it) }
                         SettingDivider()
@@ -443,7 +450,7 @@ fun FineTunePage(
                         SettingDivider()
                         SettingSwitchRow(
                             "缓存下一首",
-                            "播放时后台把下一首下完",
+                            "仅在 Wi-Fi / 不计费网络下后台缓存下一首",
                             state.prefetchNext
                         ) { bridge.setPrefetchNext(it) }
                         SettingDivider()

@@ -86,7 +86,6 @@ fun SongDetailPage(
             // 搜索/播放时会把完整 Song（含跨平台变体）放进 songCache，优先用它。
             initialSong ?: state.songOf(songId)
                 ?: state.currentSong?.takeIf { it.id == songId }
-                ?: Fixtures.song(songId)
         )
     }
     // T16：同一首歌可能在多个平台都有。详情页同一时刻只展示一个平台，默认主平台。
@@ -94,12 +93,15 @@ fun SongDetailPage(
         mutableStateOf(song?.platform ?: com.kyant.backdrop.catalog.appstore.music.MusicPlatform.Netease)
     }
     var lines by remember(songId) { mutableStateOf(emptyList<LyricLine>()) }
+    var detailError by remember(songId) { mutableStateOf<MusicLoadError?>(null) }
+    var lyricError by remember(songId) { mutableStateOf<MusicLoadError?>(null) }
+    var retryTick by remember(songId) { mutableStateOf(0) }
     // 不再预填占位评论：没取到就是空的，评论区显示「暂无评论」。
     var comments by remember(songId) { mutableStateOf<List<CommentItem>>(emptyList()) }
     // Netease-side 红心 / comment counts for the stats row.
     var social by remember(songId) { mutableStateOf<SongSocial?>(null) }
 
-    LaunchedEffect(songId, selectedPlatform) {
+    LaunchedEffect(songId, selectedPlatform, retryTick) {
         // 非网易云：上游只有搜索与播放能力，没有歌词/评论接口。
         // 直接置空并返回，绝不能让合成 id 去请求网易云（bridge 内的门禁再挡一次）。
         if (selectedPlatform != com.kyant.backdrop.catalog.appstore.music.MusicPlatform.Netease) {
@@ -110,17 +112,22 @@ fun SongDetailPage(
                 else runCatching { bridge.lyricFor(target) }.getOrNull().orEmpty()
             comments = if (target == null) emptyList()
                 else runCatching { bridge.commentsFor(target) }.getOrDefault(emptyList())
+            detailError = null
+            lyricError = null
             social = null
             return@LaunchedEffect
         }
         // 并行请求：五个接口原本串行，首屏要等 5 个 RTT 依次完成。相互独立，
-        // 并发后总耗时约等于最慢的那个；任何一个失败都回落到本地 fixture。
+        // 并发后总耗时约等于最慢的那个；失败时保留错误类型供页面展示。
+        val networkError = MusicLoadError(MusicLoadErrorKind.Network, "网络不可用，请检查网络后重试")
         coroutineScope {
             val detailTask = async {
-                runCatching { bridge.songDetail(songId) }.getOrNull()
+                runCatching { bridge.songDetailResult(songId) }
+                    .getOrElse { MusicLoadResult(null, networkError) }
             }
             val lyricTask = async {
-                runCatching { bridge.lyric(songId) }.getOrDefault(emptyList())
+                runCatching { bridge.lyricResult(songId) }
+                    .getOrElse { MusicLoadResult(emptyList(), networkError) }
             }
             val commentsTask = async {
                 runCatching { bridge.comments(songId) }.getOrDefault(emptyList())
@@ -135,8 +142,16 @@ fun SongDetailPage(
             // 保留搜索阶段拿到的跨平台变体，否则详情页会丢掉切换能力。
             val keepTags = song?.tags ?: emptyList()
             val keepVariants = song?.variants ?: emptyList()
-            song = if (detail != null) detail.copy(tags = keepTags, variants = keepVariants) else song
-            lines = lyricTask.await()
+            val loadedSong = detail.value
+            if (loadedSong != null) {
+                song = loadedSong.copy(tags = keepTags, variants = keepVariants)
+                detailError = null
+            } else if (song == null) {
+                detailError = detail.error
+            }
+            val loadedLyric = lyricTask.await()
+            lines = loadedLyric.value
+            lyricError = if (loadedLyric.value.isEmpty()) loadedLyric.error else null
             comments = commentsTask.await()
             social = socialTask.await()
             qualitiesTask.await()
@@ -150,7 +165,16 @@ fun SongDetailPage(
     if (current == null) {
         Box(modifier.fillMaxSize().background(AS.Bg)) {
             CircleButton(CircleKind.Back, onBack, Modifier.padding(16.dp))
-            Txt("歌曲不存在", AS.sectionTitle(), Modifier.align(Alignment.Center))
+            LoadErrorState(
+                title = when (detailError?.kind) {
+                    MusicLoadErrorKind.LoginRequired -> "需要登录"
+                    MusicLoadErrorKind.RiskControl -> "加载受限"
+                    else -> "歌曲信息加载失败"
+                },
+                message = detailError?.message ?: "请稍后重试",
+                onRetry = { retryTick++ },
+                modifier = Modifier.align(Alignment.Center)
+            )
         }
         return
     }
@@ -168,7 +192,7 @@ fun SongDetailPage(
     val isCurrent = state.currentSong?.id == current.id
     val playing = isCurrent && state.playing
     // 封面优先用播放器里正在播的那一份：songDetail 接口偶尔不带 picUrl，
-    // 落到 Fixtures 兜底后 coverUrl 会变 null，这一页的封面就会掉成占位图。
+    // 详情接口失败时这一页的封面可能掉成占位图。
     val coverUrl = state.currentSong?.takeIf { it.id == current.id }?.coverUrl
         ?: current.coverUrl
     // One source of truth for the stats row and the comment header.
@@ -413,24 +437,36 @@ fun SongDetailPage(
             }
             PlaylistOrderAction("歌词") { onOpenImmersive(current, lines) }
             Spacer(Modifier.height(12.dp))
-            // Lyric cards keep the device's original density: they have their own
-            // font sliders and must ignore the global UI/font scale.
-            CompositionLocalProvider(LocalDensity provides DensityDefaults.original) {
-            key(current.id) {
-            DetailLyricCards(
-                current = current,
-                lines = lines,
-                cardPalette = cardPalette,
-                isCurrent = isCurrent,
-                onSeek = { ms ->
-                    // Jump the song to the lyric the user snapped to, and make sure it
-                    // is actually the playing track.
-                    if (!isCurrent) bridge.play(current) else if (!state.playing) bridge.toggle()
-                    bridge.seek(ms)
-                },
-                onLongPress = { onOpenImmersive(current, lines) }
-            )
-            }
+            if (selectedPlatform == MusicPlatform.Netease && lyricError != null && lines.isEmpty()) {
+                LoadErrorState(
+                    title = when (lyricError?.kind) {
+                        MusicLoadErrorKind.LoginRequired -> "需要登录"
+                        MusicLoadErrorKind.RiskControl -> "歌词加载受限"
+                        else -> "歌词加载失败"
+                    },
+                    message = lyricError?.message ?: "请稍后重试",
+                    onRetry = { retryTick++ }
+                )
+            } else {
+                // Lyric cards keep the device's original density: they have their own
+                // font sliders and must ignore the global UI/font scale.
+                CompositionLocalProvider(LocalDensity provides DensityDefaults.original) {
+                    key(current.id) {
+                        DetailLyricCards(
+                            current = current,
+                            lines = lines,
+                            cardPalette = cardPalette,
+                            isCurrent = isCurrent,
+                            onSeek = { ms ->
+                                // Jump the song to the lyric the user snapped to, and make sure it
+                                // is actually the playing track.
+                                if (!isCurrent) bridge.play(current) else if (!state.playing) bridge.toggle()
+                                bridge.seek(ms)
+                            },
+                            onLongPress = { onOpenImmersive(current, lines) }
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(28.dp))
@@ -676,7 +712,7 @@ private fun DetailLyricCards(
         translationSp = state.translationFont,
         palette = cardPalette,
         songSeed = current.id,
-        flow = state.lyricFlow,
+        flow = MotionPolicy.lyricCardFlows(state.lyricFlow, state.motionReduced),
         onSeek = onSeek,
         onLongPress = onLongPress,
         modifier = Modifier.padding(start = 16.dp)

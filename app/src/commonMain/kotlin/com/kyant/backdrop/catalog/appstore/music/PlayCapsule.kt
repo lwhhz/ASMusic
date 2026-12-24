@@ -44,6 +44,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -300,7 +306,7 @@ private fun CapsuleCover(song: Song, progress: Float, onOpen: () -> Unit) {
                 .padding(5.dp)
                 .fillMaxSize()
                 .clip(CircleShape)
-                .tap(onOpen)
+                .tap(onOpen, "打开正在播放：${song.name}")
         ) {
             CoverImage(song.coverUrl, song.id, Modifier.fillMaxSize())
         }
@@ -347,7 +353,8 @@ private fun ExpandedControls(
                     if (!streamOnly) onOpenQueue()
                 },
                 modifier = if (streamOnly) Modifier.alpha(0.3f) else Modifier,
-                enabled = !streamOnly
+                enabled = !streamOnly,
+                label = "播放队列"
             ) {
                 QueueGlyph(Modifier.size(17.dp))
             }
@@ -382,7 +389,8 @@ private fun ExpandedControls(
                     if (!streamOnly) bridge.setPlayMode(state.playMode.next())
                 },
                 modifier = if (streamOnly) Modifier.alpha(0.3f) else Modifier,
-                enabled = !streamOnly
+                enabled = !streamOnly,
+                label = "切换播放模式，当前${state.playMode.label}"
             ) {
                 PlayModeGlyph(state.playMode, Modifier.size(17.dp))
             }
@@ -423,7 +431,8 @@ private fun ExpandedControls(
             CircleIconButton(
                 onClick = onQuality,
                 modifier = Modifier.align(Alignment.CenterEnd),
-                size = 38.dp
+                size = 38.dp,
+                label = "选择音质，当前${MusicServices.state.currentQuality?.shortLabel ?: "未设置"}"
             ) {
                 Txt(
                     MusicServices.state.currentQuality?.shortLabel ?: "音质",
@@ -454,9 +463,11 @@ private fun LikeButton(liked: Boolean, onLike: () -> Unit, modifier: Modifier = 
                 scaleX = likeScale
                 scaleY = likeScale
             }
+            .semantics { contentDescription = if (liked) "取消喜欢" else "喜欢" }
             .clickable(
                 interactionSource = likePress,
                 indication = null,
+                role = Role.Button,
                 onClick = onLike
             ),
         contentAlignment = Alignment.Center
@@ -485,6 +496,14 @@ private fun SeekBar(
     BoxWithConstraints(
         modifier
             .height(26.dp)
+            .semantics {
+                contentDescription = "播放进度"
+                progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                setProgress { target ->
+                    onSeekFraction(target.coerceIn(0f, 1f))
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { pos ->
                     onSeekFraction((pos.x / size.width.toFloat()).coerceIn(0f, 1f))
@@ -546,7 +565,7 @@ private fun SkipButton(forward: Boolean, onClick: () -> Unit, size: Dp = 34.dp) 
         Modifier
             .size(size)
             .clip(CircleShape)
-            .tap(onClick),
+            .tap(onClick, if (forward) "下一首" else "上一首"),
         contentAlignment = Alignment.Center
     ) {
         androidx.compose.foundation.Image(
@@ -565,6 +584,7 @@ private fun CircleIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     size: Dp = 34.dp,
+    label: String? = null,
     content: @Composable () -> Unit
 ) {
     Box(
@@ -572,7 +592,7 @@ private fun CircleIconButton(
             .size(size)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = .10f))
-            .then(if (enabled) Modifier.tap(onClick) else Modifier),
+            .then(if (enabled) Modifier.tap(onClick, label) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         content()

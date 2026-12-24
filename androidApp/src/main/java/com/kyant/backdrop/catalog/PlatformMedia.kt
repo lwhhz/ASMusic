@@ -25,17 +25,25 @@ internal object PlatformMedia {
     private const val QQ = "http://127.0.0.1:32124"
     private const val KG = "http://127.0.0.1:32125"
 
-    suspend fun album(platform: MusicPlatform, sourceId: String): PlatformAlbum? = when (platform) {
-        MusicPlatform.QQMusic -> qqAlbum(sourceId)
-        MusicPlatform.Kugou -> kugouAlbum(sourceId)
-        MusicPlatform.Netease, MusicPlatform.Local -> null
-    }
+    suspend fun album(
+        platform: MusicPlatform,
+        sourceId: String,
+    ): PlatformAlbum? =
+        when (platform) {
+            MusicPlatform.QQMusic -> qqAlbum(sourceId)
+            MusicPlatform.Kugou -> kugouAlbum(sourceId)
+            MusicPlatform.Netease, MusicPlatform.Local -> null
+        }
 
-    suspend fun artist(platform: MusicPlatform, sourceId: String): PlatformArtist? = when (platform) {
-        MusicPlatform.QQMusic -> qqArtist(sourceId)
-        MusicPlatform.Kugou -> kugouArtist(sourceId)
-        MusicPlatform.Netease, MusicPlatform.Local -> null
-    }
+    suspend fun artist(
+        platform: MusicPlatform,
+        sourceId: String,
+    ): PlatformArtist? =
+        when (platform) {
+            MusicPlatform.QQMusic -> qqArtist(sourceId)
+            MusicPlatform.Kugou -> kugouArtist(sourceId)
+            MusicPlatform.Netease, MusicPlatform.Local -> null
+        }
 
     // ---------------- QQ ----------------
 
@@ -60,7 +68,7 @@ internal object PlatformMedia {
             coverUrl = qqCover(albumMid),
             desc = d.optString("desc"),
             publishDate = d.optString("aDate"),
-            songs = songs
+            songs = songs,
         )
     }
 
@@ -68,8 +76,12 @@ internal object PlatformMedia {
         if (singerMid.isBlank()) return null
         val hot = ArrayList<Song>()
         val hotJson = NodeHttp.get(QQ + "/getSingerHotsong?singermid=" + enc(singerMid) + "&limit=30&page=1")
-        val songList = hotJson?.optJSONObject("response")?.optJSONObject("singer")
-            ?.optJSONObject("data")?.optJSONArray("songlist")
+        val songList =
+            hotJson
+                ?.optJSONObject("response")
+                ?.optJSONObject("singer")
+                ?.optJSONObject("data")
+                ?.optJSONArray("songlist")
         if (songList != null) {
             for (i in 0 until songList.length()) {
                 val o = songList.optJSONObject(i) ?: continue
@@ -78,21 +90,26 @@ internal object PlatformMedia {
         }
         val albums = ArrayList<PlatformAlbumRef>()
         val albumJson = NodeHttp.get(QQ + "/getSingerAlbum?singermid=" + enc(singerMid) + "&limit=30&page=1")
-        val albumList = albumJson?.optJSONObject("response")?.optJSONObject("singer")
-            ?.optJSONObject("data")?.optJSONArray("albumList")
+        val albumList =
+            albumJson
+                ?.optJSONObject("response")
+                ?.optJSONObject("singer")
+                ?.optJSONObject("data")
+                ?.optJSONArray("albumList")
         if (albumList != null) {
             for (i in 0 until albumList.length()) {
                 val o = albumList.optJSONObject(i) ?: continue
                 val mid = o.optString("albumMid").ifBlank { o.optString("albummid") }
                 val albumName = o.optString("albumName").ifBlank { o.optString("album_name") }
                 if (mid.isBlank() || albumName.isBlank()) continue
-                albums += PlatformAlbumRef(
-                    sourceId = mid,
-                    name = albumName,
-                    artist = o.optString("singerName"),
-                    coverUrl = qqCover(mid),
-                    publishDate = o.optString("pubTime")
-                )
+                albums +=
+                    PlatformAlbumRef(
+                        sourceId = mid,
+                        name = albumName,
+                        artist = o.optString("singerName"),
+                        coverUrl = qqCover(mid),
+                        publishDate = o.optString("pubTime"),
+                    )
             }
         }
         val descXml = NodeHttp.getText(QQ + "/getSingerDesc?singermid=" + enc(singerMid)).orEmpty()
@@ -109,22 +126,30 @@ internal object PlatformMedia {
             albumCount = albums.size,
             songCount = hot.size,
             hotSongs = hot,
-            albums = albums
+            albums = albums,
         )
     }
 
-    private fun qqSong(o: JSONObject, fallbackAlbumMid: String, fallbackAlbum: String): Song? {
+    private fun qqSong(
+        o: JSONObject,
+        fallbackAlbumMid: String,
+        fallbackAlbum: String,
+    ): Song? {
         val mid = o.optString("songmid").ifBlank { o.optString("mid") }
         if (mid.isBlank()) return null
         val name = o.optString("songname").ifBlank { o.optString("name") }.ifBlank { o.optString("title") }
         if (name.isBlank()) return null
         val albumObj = o.optJSONObject("album")
-        val albumMid = o.optString("albummid")
-            .ifBlank { albumObj?.optString("mid").orEmpty() }
-            .ifBlank { fallbackAlbumMid }
-        val albumName = o.optString("albumname")
-            .ifBlank { albumObj?.optString("name").orEmpty() }
-            .ifBlank { fallbackAlbum }
+        val albumMid =
+            o
+                .optString("albummid")
+                .ifBlank { albumObj?.optString("mid").orEmpty() }
+                .ifBlank { fallbackAlbumMid }
+        val albumName =
+            o
+                .optString("albumname")
+                .ifBlank { albumObj?.optString("name").orEmpty() }
+                .ifBlank { fallbackAlbum }
         val sec = o.optLong("interval", 0L)
         val singerArr = o.optJSONArray("singer")
         val singerNames = singerArr?.let { singersOf(it) }.orEmpty()
@@ -141,8 +166,12 @@ internal object PlatformMedia {
             platformExtra = o.optString("songid").ifBlank { o.optString("id") },
             albumSourceId = albumMid,
             artistSourceId = singerMid,
-            artists = if (singerNames.isBlank()) emptyList()
-            else listOf(ArtistBrief(0L, singerNames, null, MusicPlatform.QQMusic, singerMid))
+            artists =
+                if (singerNames.isBlank()) {
+                    emptyList()
+                } else {
+                    listOf(ArtistBrief(0L, singerNames, null, MusicPlatform.QQMusic, singerMid))
+                },
         )
     }
 
@@ -171,7 +200,7 @@ internal object PlatformMedia {
             coverUrl = kgCover(firstNonBlank(d, "sizable_cover", "cover")),
             desc = firstNonBlank(d, "intro", "description"),
             publishDate = firstNonBlank(d, "publish_date", "publishDate"),
-            songs = songs
+            songs = songs,
         )
     }
 
@@ -191,12 +220,13 @@ internal object PlatformMedia {
             val id = firstNonBlank(o, "album_id", "albumId")
             val albumName = firstNonBlank(o, "album_name", "albumName")
             if (id.isBlank() || albumName.isBlank()) continue
-            albums += PlatformAlbumRef(
-                sourceId = id,
-                name = albumName,
-                coverUrl = kgCover(firstNonBlank(o, "sizable_cover", "cover")),
-                publishDate = firstNonBlank(o, "publish_date", "publishDate")
-            )
+            albums +=
+                PlatformAlbumRef(
+                    sourceId = id,
+                    name = albumName,
+                    coverUrl = kgCover(firstNonBlank(o, "sizable_cover", "cover")),
+                    publishDate = firstNonBlank(o, "publish_date", "publishDate"),
+                )
         }
         val name = d?.let { firstNonBlank(it, "author_name", "authorName") }.orEmpty()
         if (name.isBlank() && hot.isEmpty() && albums.isEmpty()) return null
@@ -211,16 +241,21 @@ internal object PlatformMedia {
             albumCount = d?.optInt("album_count", albums.size) ?: albums.size,
             songCount = d?.optInt("song_count", hot.size) ?: hot.size,
             hotSongs = hot,
-            albums = albums
+            albums = albums,
         )
     }
 
-    private fun kugouSong(o: JSONObject, fallbackAlbumId: String, fallbackAlbum: String): Song? {
+    private fun kugouSong(
+        o: JSONObject,
+        fallbackAlbumId: String,
+        fallbackAlbum: String,
+    ): Song? {
         val base = o.optJSONObject("base") ?: o
         val albumInfo = o.optJSONObject("album_info") ?: JSONObject()
         val audioInfo = o.optJSONObject("audio_info") ?: o
-        val hash = firstNonBlank(base, "hash", "FileHash")
-            .ifBlank { firstNonBlank(audioInfo, "hash") }
+        val hash =
+            firstNonBlank(base, "hash", "FileHash")
+                .ifBlank { firstNonBlank(audioInfo, "hash") }
         if (hash.isBlank()) return null
         val name = firstNonBlank(base, "audio_name", "songname", "filename", "song_name")
         if (name.isBlank()) return null
@@ -228,15 +263,17 @@ internal object PlatformMedia {
         val albumName = firstNonBlank(albumInfo, "album_name").ifBlank { firstNonBlank(o, "album_name") }.ifBlank { fallbackAlbum }
         val artist = firstNonBlank(o, "author_name").ifBlank { authorsOf(o) }.ifBlank { firstNonBlank(base, "author_name") }
         val cover = kgCover(firstNonBlank(o, "sizable_cover", "cover").ifBlank { firstNonBlank(albumInfo, "sizable_cover", "cover") })
-        val durationMs = run {
-            val ms = firstLong(base, "duration", "timelength")
-                .let { if (it > 0L) it else firstLong(audioInfo, "duration", "timelength") }
-            when {
-                ms <= 0L -> 210_000L
-                ms < 100_000L -> ms * 1000L
-                else -> ms
+        val durationMs =
+            run {
+                val ms =
+                    firstLong(base, "duration", "timelength")
+                        .let { if (it > 0L) it else firstLong(audioInfo, "duration", "timelength") }
+                when {
+                    ms <= 0L -> 210_000L
+                    ms < 100_000L -> ms * 1000L
+                    else -> ms
+                }
             }
-        }
         return Song(
             id = syntheticSongId(MusicPlatform.Kugou, hash),
             name = name,
@@ -246,27 +283,41 @@ internal object PlatformMedia {
             coverUrl = cover,
             platform = MusicPlatform.Kugou,
             sourceId = hash,
-            platformExtra = firstNonBlank(o, "mixsongid", "MixSongID", "album_audio_id").ifBlank { firstNonBlank(base, "mixsongid", "MixSongID") },
+            platformExtra =
+                firstNonBlank(
+                    o,
+                    "mixsongid",
+                    "MixSongID",
+                    "album_audio_id",
+                ).ifBlank { firstNonBlank(base, "mixsongid", "MixSongID") },
             albumSourceId = albumId,
             artistSourceId = firstNonBlank(o, "SingerId").ifBlank { authorIdsOf(o) },
-            artists = if (artist.isBlank()) emptyList()
-            else listOf(ArtistBrief(0L, artist, null, MusicPlatform.Kugou, firstNonBlank(o, "SingerId")))
+            artists =
+                if (artist.isBlank()) {
+                    emptyList()
+                } else {
+                    listOf(ArtistBrief(0L, artist, null, MusicPlatform.Kugou, firstNonBlank(o, "SingerId")))
+                },
         )
     }
 
     // ---------------- 通用工具 ----------------
 
-    private fun firstObject(value: Any?): JSONObject? = when (value) {
-        is JSONArray -> value.optJSONObject(0)
-        is JSONObject -> value
-        else -> null
-    }
+    private fun firstObject(value: Any?): JSONObject? =
+        when (value) {
+            is JSONArray -> value.optJSONObject(0)
+            is JSONObject -> value
+            else -> null
+        }
 
     /** 酷狗部分接口返回 array-like 对象（{"0":{}, "1":{}}），统一取成列表。 */
     private fun arrayLike(value: Any?): List<JSONObject> {
         val out = ArrayList<JSONObject>()
         when (value) {
-            is JSONArray -> for (i in 0 until value.length()) value.optJSONObject(i)?.let { out += it }
+            is JSONArray -> {
+                for (i in 0 until value.length()) value.optJSONObject(i)?.let { out += it }
+            }
+
             is JSONObject -> {
                 val keys = value.keys()
                 while (keys.hasNext()) {
@@ -305,7 +356,10 @@ internal object PlatformMedia {
         return arr.optJSONObject(0)?.optString("author_id").orEmpty()
     }
 
-    private fun firstNonBlank(o: JSONObject?, vararg keys: String): String {
+    private fun firstNonBlank(
+        o: JSONObject?,
+        vararg keys: String,
+    ): String {
         keys.forEach { key ->
             val v = o?.optString(key).orEmpty()
             if (v.isNotBlank()) return v
@@ -313,7 +367,10 @@ internal object PlatformMedia {
         return ""
     }
 
-    private fun firstLong(o: JSONObject?, vararg keys: String): Long {
+    private fun firstLong(
+        o: JSONObject?,
+        vararg keys: String,
+    ): Long {
         keys.forEach { key ->
             val v = o?.optLong(key, 0L) ?: 0L
             if (v > 0L) return v
@@ -322,8 +379,11 @@ internal object PlatformMedia {
     }
 
     private fun qqCover(albumMid: String): String? =
-        if (albumMid.isBlank()) null
-        else "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + albumMid + ".jpg"
+        if (albumMid.isBlank()) {
+            null
+        } else {
+            "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + albumMid + ".jpg"
+        }
 
     /** 酷狗封面/头像都是 {size} 模板，必须替换成具体档位。 */
     private fun kgCover(raw: String): String? {
@@ -333,10 +393,18 @@ internal object PlatformMedia {
     }
 
     /** QQ 的歌手简介是 XML 字符串，抠出 CDATA。 */
-    private fun extractCdata(xml: String, tag: String): String {
+    private fun extractCdata(
+        xml: String,
+        tag: String,
+    ): String {
         if (xml.isBlank()) return ""
         val re = Regex("<" + tag + ">\\s*<!\\[CDATA\\[(.*?)\\]\\]>\\s*</" + tag + ">", RegexOption.DOT_MATCHES_ALL)
-        return re.find(xml)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        return re
+            .find(xml)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            .orEmpty()
     }
 
     /** 酷狗长简介是 JSON 数组字符串（[{content:...}]），取出可读文本。 */
@@ -348,7 +416,10 @@ internal object PlatformMedia {
             val sb = StringBuilder()
             for (i in 0 until arr.length()) {
                 val c = arr.optJSONObject(i)?.optString("content").orEmpty()
-                if (c.isNotBlank()) { if (sb.isNotEmpty()) sb.append('\n'); sb.append(c) }
+                if (c.isNotBlank()) {
+                    if (sb.isNotEmpty()) sb.append('\n')
+                    sb.append(c)
+                }
             }
             sb.toString()
         }.getOrDefault(raw.trim())

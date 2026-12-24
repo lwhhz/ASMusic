@@ -224,12 +224,21 @@ fun MusicSearchResultsPage(
     val bridge = MusicServices.bridge
     var results by remember(query) { mutableStateOf(SearchResults()) }
     var loading by remember(query) { mutableStateOf(true) }
+    var errorMessage by remember(query) { mutableStateOf<String?>(null) }
+    var retryTick by remember(query) { mutableStateOf(0) }
     var resultTab by rememberSaveable { mutableStateOf(0) }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, retryTick) {
         loading = true
-        results = if (query.isBlank()) SearchResults()
-        else runCatching { bridge.searchMulti(query) }.getOrElse { Fixtures.search(query) }
+        errorMessage = null
+        if (query.isBlank()) {
+            results = SearchResults()
+        } else {
+            val fetched = runCatching { bridge.searchMulti(query) }
+            results = fetched.getOrElse { SearchResults() }
+            errorMessage = fetched.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                ?: results.platformErrors.joinToString("；") { it.message }.takeIf { it.isNotBlank() }
+        }
         loading = false
         // 记录时机（S2）：查询稳定 800ms 且结果非空才写入历史。
         if (query.isNotBlank() && !results.isEmpty) {
@@ -269,6 +278,12 @@ fun MusicSearchResultsPage(
             Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                 Txt("正在搜索…", AS.subtitle())
             }
+        } else if (results.isEmpty && errorMessage != null) {
+            LoadErrorState(
+                title = "搜索失败",
+                message = errorMessage.orEmpty(),
+                onRetry = { retryTick++ }
+            )
         } else if (results.isEmpty) {
             Column(
                 Modifier.fillMaxWidth().padding(top = 60.dp),
@@ -279,6 +294,13 @@ fun MusicSearchResultsPage(
                 Txt("试试其他歌曲、艺术家或专辑名", AS.subtitle())
             }
         } else {
+            if (results.platformErrors.isNotEmpty()) {
+                Txt(
+                    "部分平台搜索失败：" + results.platformErrors.joinToString("；") { it.message },
+                    AS.caption().copy(color = AS.Text2),
+                    Modifier.padding(horizontal = AS.PagePad).padding(bottom = 10.dp)
+                )
+            }
             Row(
                 Modifier.padding(horizontal = AS.PagePad),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

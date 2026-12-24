@@ -23,7 +23,6 @@ AGPL-3.0 第 13 条要求向通过网络与程序交互的用户提供源码。�
 | [Haze](https://github.com/chrisbanes/haze) | 2.1.0 | Apache-2.0 | 顶栏渐进模糊 | Gradle 依赖 |
 | [AndroidX Media3](https://github.com/androidx/media) | 1.5.1 | Apache-2.0 | 播放器 / 媒体会话 | Gradle 依赖 |
 | [androidx.compose](https://developer.android.com/jetpack/compose) | — | Apache-2.0 | UI | Gradle 依赖 |
-| [Rhino](https://github.com/mozilla/rhino) | 1.7.15 | MPL-2.0 | 旧式 JS 音源脚本执行 | Gradle 依赖 |
 | Node.js Mobile | 见 `assets/node` | MIT 等 | JS 音源运行时 | 预编译二进制 |
 | [amlv](https://github.com/dokar3/amlv) | 见 `assets/amlv/LICENSE.txt` | Apache-2.0 | 已停用的原生歌词视图（保留代码与许可） | 源码 |
 | [backdrop](https://github.com/Kyant0/AndroidLiquidGlass) | — | Apache-2.0 | 液态玻璃组件 | 源码 |

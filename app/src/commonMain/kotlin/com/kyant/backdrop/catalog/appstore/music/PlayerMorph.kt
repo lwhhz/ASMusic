@@ -352,7 +352,7 @@ internal fun PlayerMorphSurface(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        Modifier.size(rowH * 0.5f).clip(CircleShape).tap { if (p < 0.5f) onCollect() },
+                        Modifier.size(rowH * 0.5f).clip(CircleShape).tap({ if (p < 0.5f) onCollect() }, if (song.id in state.likedIds) "取消喜欢" else "喜欢"),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
@@ -373,7 +373,7 @@ internal fun PlayerMorphSurface(
                     )
                     Spacer(Modifier.width(2.dp))
                     Box(
-                        Modifier.size(rowH * 0.5f).clip(CircleShape).tap { if (p < 0.5f) bridge.next() },
+                        Modifier.size(rowH * 0.5f).clip(CircleShape).tap({ if (p < 0.5f) bridge.next() }, "下一首"),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(

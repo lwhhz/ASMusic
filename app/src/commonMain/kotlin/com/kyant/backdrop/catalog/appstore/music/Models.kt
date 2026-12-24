@@ -105,11 +105,32 @@ data class AlbumBrief(
     val sourceId: String = "",
 )
 
+enum class MusicLoadErrorKind { Network, LoginRequired, RiskControl, Unknown }
+
+@Immutable
+data class MusicLoadError(
+    val kind: MusicLoadErrorKind,
+    val message: String
+)
+
+data class MusicLoadResult<out T>(
+    val value: T,
+    val error: MusicLoadError? = null
+)
+
+@Immutable
+data class SearchPlatformError(
+    val platform: MusicPlatform,
+    val message: String
+)
+
 @Immutable
 data class SearchResults(
     val songs: List<Song> = emptyList(),
     val artists: List<ArtistBrief> = emptyList(),
-    val albums: List<AlbumBrief> = emptyList()
+    val albums: List<AlbumBrief> = emptyList(),
+    /** Per-platform failures for aggregated search; never persisted in the result cache. */
+    val platformErrors: List<SearchPlatformError> = emptyList()
 ) {
     val isEmpty: Boolean get() = songs.isEmpty() && artists.isEmpty() && albums.isEmpty()
 }
@@ -180,7 +201,26 @@ data class CommentItem(
     val liked: Int = 0,
     val time: String = "",
     /** Epoch millis from Netease; 0 for local fixtures. Used by “按时间” sorting. */
-    val timeMs: Long = 0L
+    val timeMs: Long = 0L,
+    val userId: Long = 0L,
+    val likedByMe: Boolean = false,
+    val replyCount: Int = 0,
+    val replyToUser: String? = null,
+    val replyToContent: String? = null,
+)
+
+/** One page of song comments returned by the direct client. */
+data class CommentPage(
+    val total: Int = 0,
+    val comments: List<CommentItem> = emptyList(),
+    val hotComments: List<CommentItem> = emptyList(),
+)
+
+/** Result of posting or deleting a comment. */
+data class CommentActionResult(
+    val ok: Boolean = false,
+    val comment: CommentItem? = null,
+    val message: String? = null,
 )
 
 /** Order of the all-comments sheet. */
@@ -479,7 +519,7 @@ data class CollectRow(
 enum class CollectKind { Liked, Netease, Local }
 
 /** 收藏操作结果。 */
-enum class CollectOutcome { Added, AlreadyThere, Unsupported, Failed }
+enum class CollectOutcome { Added, Removed, AlreadyThere, Unsupported, Failed }
 
 /** 本地歌单（P3）：不同步任何平台，可收纳任意平台的歌曲。 */
 @Immutable

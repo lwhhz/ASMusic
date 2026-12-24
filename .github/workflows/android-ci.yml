@@ -1,0 +1,125 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-lint:
+    name: Build, release lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform and build-tools
+        run: sdkmanager "platforms;android-37" "platforms;android-37.1" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run JVM unit tests
+        run: ./gradlew :androidApp:testClassicDebugUnitTest :expressive-ui:testDebugUnitTest --stacktrace
+
+      - name: Run server Node tests
+        working-directory: server
+        run: node --test
+
+      - name: Run ktlint, both variants, boundary check, benchmark module and release lint
+        run: >-
+          ./gradlew ktlintCheck
+          :androidApp:assembleClassicDebug
+          :androidApp:assembleClassicRelease
+          :androidApp:assembleExpressiveDebug
+          :androidApp:lintClassicRelease
+          :expressive-ui:verifyExpressiveBoundary
+          :baselineprofile:assembleNonMinifiedRelease
+          --stacktrace
+
+      - name: Upload classic debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: androidApp-classic-debug
+          path: androidApp/build/outputs/apk/classic/debug/androidApp-classic-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload expressive debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: androidApp-expressive-debug
+          path: androidApp/build/outputs/apk/expressive/debug/androidApp-expressive-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  instrumented-tests:
+    name: Instrumented regression (arm64 emulator)
+    # 原生运行时只有 arm64-v8a，必须在 arm64 主机上跑模拟器。
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform and build-tools
+        run: sdkmanager "platforms;android-37" "platforms;android-37.1" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run regression suite on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: arm64-v8a
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            CLASSES=$(ls androidApp/src/androidTest/java/com/kyant/backdrop/catalog/*Test.kt \
+              | xargs -n1 basename \
+              | sed 's/\.kt$//' \
+              | grep -vE '^(CGroupRegressionTest|DGroupRegressionTest|PlaybackResumptionTest)$' \
+              | sed 's/^/com.kyant.backdrop.catalog./' \
+              | paste -sd, -)
+            echo "Running: $CLASSES"
+            ./gradlew :androidApp:connectedClassicDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class="$CLASSES" \
+              --stacktrace

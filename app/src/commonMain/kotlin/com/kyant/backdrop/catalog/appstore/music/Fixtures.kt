@@ -40,7 +40,8 @@ object Fixtures {
         PlaylistKind.PrivateFm,
         PlaylistKind.Exclusive,
         PlaylistKind.Liked,
-        PlaylistKind.Custom
+        PlaylistKind.Custom,
+        PlaylistKind.NewRelease
     )
 
     fun labelOf(kind: PlaylistKind): String = when (kind) {
@@ -163,6 +164,11 @@ object Fixtures {
     val profile = UserProfile(10001, "网易云用户", null, true)
 
     const val SAMPLE_SCRIPT: String = """
+/**
+ * @name Sample / 公网测试音源
+ * @version 1.0.0
+ * @description Public test MP3 for network playback verification.
+ */
 function sourceInfo() {
   return { name: "Sample / 公网测试音源", version: "1.0.0", description: "Public test MP3 for network playback verification." };
 }

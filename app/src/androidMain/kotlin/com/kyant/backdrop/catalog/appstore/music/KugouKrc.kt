@@ -26,7 +26,7 @@ object KugouKrc {
         0x51, 0x36, 0x31, 0x2d, 0xce.toByte(), 0xd2.toByte(), 0x6e, 0x69,
     )
 
-    private fun fetch(url: String): String? = runCatching {
+    private fun fetch(url: String, maxBytes: Long = RemoteLimits.MAX_LYRIC_BYTES): String? = runCatching {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8_000
             readTimeout = 15_000
@@ -36,7 +36,10 @@ object KugouKrc {
         }
         try {
             if (connection.responseCode !in 200..299) null
-            else connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            else if (BoundedIo.declaredLengthExceeds(connection, maxBytes)) null
+            else connection.inputStream.use {
+                BoundedIo.readBounded(it, maxBytes)?.toString(Charsets.UTF_8)
+            }
         } finally {
             connection.disconnect()
         }
@@ -86,11 +89,18 @@ object KugouKrc {
         }
         val inflater = Inflater()
         inflater.setInput(body)
-        val out = ByteArrayOutputStream(body.size * 4)
+        val maxBytes = RemoteLimits.MAX_LYRIC_BYTES
+        val out = ByteArrayOutputStream(
+            minOf(body.size.toLong() * 4L, maxBytes).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        )
         val buffer = ByteArray(8192)
         while (!inflater.finished()) {
             val read = inflater.inflate(buffer)
             if (read == 0) break
+            if (out.size() + read > maxBytes) {
+                inflater.end()
+                return null
+            }
             out.write(buffer, 0, read)
         }
         inflater.end()
@@ -146,7 +156,12 @@ object KugouKrc {
         if (title.isBlank()) return emptyList()
         val cache = File(cacheDir(ctx), Integer.toHexString("$title|$artist".hashCode()) + ".krc.txt")
         val text = if (cache.isFile && cache.length() > 0L) {
-            runCatching { cache.readText() }.getOrNull()
+            if (cache.length() <= RemoteLimits.MAX_LYRIC_BYTES) {
+                runCatching { cache.readText() }.getOrNull()
+            } else {
+                cache.delete()
+                null
+            }
         } else {
             val candidate = search(title, artist, durationMs, hash) ?: return emptyList()
             val body = fetch(

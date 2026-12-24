@@ -18,63 +18,80 @@ internal object NodeSearch {
     private const val QQ_BASE = "http://127.0.0.1:32124"
     private const val KG_BASE = "http://127.0.0.1:32125"
 
-    suspend fun qq(keyword: String, limit: Int = 20): List<Song> {
-        val url = QQ_BASE + "/getSearchByKey?key=" + encode(keyword) +
-            "&limit=" + limit + "&page=1&catZhida=1"
-        val json = NodeHttp.get(url) ?: return emptyList()
-        val list = json.optJSONObject("response")
-            ?.optJSONObject("data")
-            ?.optJSONObject("song")
-            ?.optJSONArray("list") ?: return emptyList()
+    /** Returns null when the local service or upstream request failed; empty list is a real no-result. */
+    suspend fun qq(
+        keyword: String,
+        limit: Int = 20,
+    ): List<Song>? {
+        val url =
+            QQ_BASE + "/getSearchByKey?key=" + encode(keyword) +
+                "&limit=" + limit + "&page=1&catZhida=1"
+        val json = NodeHttp.get(url) ?: return null
+        val list =
+            json
+                .optJSONObject("response")
+                ?.optJSONObject("data")
+                ?.optJSONObject("song")
+                ?.optJSONArray("list") ?: return null
         val songs = ArrayList<Song>(list.length())
         for (i in 0 until list.length()) {
             val o = list.optJSONObject(i) ?: continue
             val mid = o.optString("songmid").ifBlank { o.optString("songmid") }
             if (mid.isBlank()) continue
             val albumMid = o.optString("albummid")
-            val cover = if (albumMid.isBlank()) null
-            else "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + albumMid + ".jpg"
+            val cover =
+                if (albumMid.isBlank()) {
+                    null
+                } else {
+                    "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + albumMid + ".jpg"
+                }
             val seconds = o.optLong("interval", 0L)
-            songs += Song(
-                id = syntheticSongId(MusicPlatform.QQMusic, mid),
-                name = o.optString("songname").ifBlank { o.optString("title") },
-                artist = singersOf(o).ifBlank { o.optString("singername") },
-                album = o.optString("albumname"),
-                durationMs = if (seconds > 0) seconds * 1000L else 210_000L,
-                coverUrl = cover,
-                platform = MusicPlatform.QQMusic,
-                sourceId = mid,
-                platformExtra = o.optString("songid"),
-                albumSourceId = albumMid,
-                artistSourceId = firstSingerMid(o)
-            )
+            songs +=
+                Song(
+                    id = syntheticSongId(MusicPlatform.QQMusic, mid),
+                    name = o.optString("songname").ifBlank { o.optString("title") },
+                    artist = singersOf(o).ifBlank { o.optString("singername") },
+                    album = o.optString("albumname"),
+                    durationMs = if (seconds > 0) seconds * 1000L else 210_000L,
+                    coverUrl = cover,
+                    platform = MusicPlatform.QQMusic,
+                    sourceId = mid,
+                    platformExtra = o.optString("songid"),
+                    albumSourceId = albumMid,
+                    artistSourceId = firstSingerMid(o),
+                )
         }
         return songs
     }
 
-    suspend fun kugou(keyword: String, limit: Int = 20): List<Song> {
+    /** Returns null when the local service or upstream request failed; empty list is a real no-result. */
+    suspend fun kugou(
+        keyword: String,
+        limit: Int = 20,
+    ): List<Song>? {
         val url = KG_BASE + "/search?keywords=" + encode(keyword) + "&limit=" + limit
-        val json = NodeHttp.get(url) ?: return emptyList()
-        val list: JSONArray = json.optJSONObject("data")?.optJSONArray("lists") ?: return emptyList()
+        val json = NodeHttp.get(url) ?: return null
+        val list: JSONArray = json.optJSONObject("data")?.optJSONArray("lists") ?: return null
         val songs = ArrayList<Song>(list.length())
         for (i in 0 until list.length()) {
             val o = list.optJSONObject(i) ?: continue
             val hash = firstNonBlank(o, "FileHash", "HQFileHash", "SQFileHash", "ResFileHash")
             if (hash.isBlank()) continue
             val seconds = firstLong(o, "Duration", "HQDuration")
-            songs += Song(
-                id = syntheticSongId(MusicPlatform.Kugou, hash),
-                name = firstNonBlank(o, "SongName", "FileName", "SortName"),
-                artist = firstNonBlank(o, "SingerName", "SingerNames"),
-                album = firstNonBlank(o, "AlbumName", "Remark"),
-                durationMs = if (seconds > 0) seconds * 1000L else 210_000L,
-                coverUrl = coverOf(o),
-                platform = MusicPlatform.Kugou,
-                sourceId = hash,
-                platformExtra = firstNonBlank(o, "MixSongID", "EMixSongID", "mixsongid"),
-                albumSourceId = firstNonBlank(o, "AlbumID"),
-                artistSourceId = kgArtistId(o)
-            )
+            songs +=
+                Song(
+                    id = syntheticSongId(MusicPlatform.Kugou, hash),
+                    name = firstNonBlank(o, "SongName", "FileName", "SortName"),
+                    artist = firstNonBlank(o, "SingerName", "SingerNames"),
+                    album = firstNonBlank(o, "AlbumName", "Remark"),
+                    durationMs = if (seconds > 0) seconds * 1000L else 210_000L,
+                    coverUrl = coverOf(o),
+                    platform = MusicPlatform.Kugou,
+                    sourceId = hash,
+                    platformExtra = firstNonBlank(o, "MixSongID", "EMixSongID", "mixsongid"),
+                    albumSourceId = firstNonBlank(o, "AlbumID"),
+                    artistSourceId = kgArtistId(o),
+                )
         }
         return songs
     }
@@ -92,9 +109,12 @@ internal object NodeSearch {
         val raw = firstNonBlank(o, "Singers")
         if (raw.isBlank()) return ""
         return runCatching {
-            org.json.JSONArray(raw).optJSONObject(0)?.let {
-                firstNonBlank(it, "id", "singerid")
-            }.orEmpty()
+            org.json
+                .JSONArray(raw)
+                .optJSONObject(0)
+                ?.let {
+                    firstNonBlank(it, "id", "singerid")
+                }.orEmpty()
         }.getOrDefault("")
     }
 
@@ -117,7 +137,10 @@ internal object NodeSearch {
         return if (sized.startsWith("http")) sized else "https://imge.kugou.com/stdmusic/240/" + sized
     }
 
-    private fun firstNonBlank(o: JSONObject, vararg keys: String): String {
+    private fun firstNonBlank(
+        o: JSONObject,
+        vararg keys: String,
+    ): String {
         keys.forEach { key ->
             val value = o.optString(key)
             if (value.isNotBlank()) return value
@@ -125,7 +148,10 @@ internal object NodeSearch {
         return ""
     }
 
-    private fun firstLong(o: JSONObject, vararg keys: String): Long {
+    private fun firstLong(
+        o: JSONObject,
+        vararg keys: String,
+    ): Long {
         keys.forEach { key ->
             val value = o.optLong(key, 0L)
             if (value > 0L) return value

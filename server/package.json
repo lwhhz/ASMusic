@@ -4,9 +4,16 @@
   "private": true,
   "description": "Local Netease Cloud Music API proxy for the Compose music client",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node --test"
   },
   "dependencies": {
-    "NeteaseCloudMusicApi": "4.32.0"
+    "NeteaseCloudMusicApi": "4.34.1"
+  },
+  "overrides": {
+    "basic-ftp": "6.2.6",
+    "get-uri": "8.0.2",
+    "pac-proxy-agent": "9.1.1",
+    "node-forge": "1.4.5"
   }
 }

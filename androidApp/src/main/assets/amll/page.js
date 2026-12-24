@@ -358,22 +358,33 @@ window.onerror = function (m, src, line, col) {
     applyStaticBg();
   };
 
-  window.amllSetCover = function (dataUrl) {
-    staticCover = dataUrl || null;
+  var EMPTY_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+
+  window.amllSetCover = function (coverUrl) {
+    staticCover = coverUrl || null;
     applyStaticBg();
-    if (!dataUrl || dataUrl === lastCover) return;
     var bg = ensureBackground();
     if (!bg) return;
+    if (!coverUrl) {
+      lastCover = "";
+      var clearImg = new Image();
+      clearImg.onload = function () {
+        try { bg.setAlbum(clearImg, false); } catch (e) {}
+      };
+      clearImg.src = EMPTY_COVER;
+      return;
+    }
+    if (coverUrl === lastCover) return;
     var img = new Image();
     img.onload = function () {
-      lastCover = dataUrl;
+      lastCover = coverUrl;
       try {
         bg.setAlbum(img, false);
       } catch (e) {
         console.error("setAlbum failed", e);
       }
     };
-    img.src = dataUrl;
+    img.src = coverUrl;
   };
 
   // Tap a lyric line -> ask the host to seek there.
@@ -388,12 +399,18 @@ window.onerror = function (m, src, line, col) {
           t = lines[evt.lineIndex].startTime || 0;
         }
       } catch (e) {}
-      if (t > 0 && window.AmllHost && window.AmllHost.seekTo) {
+      if (t > 0) {
         // Jump right away instead of waiting out the browsing delay.
         touching = false;
         touchEndedAt = 0;
         forceSnap = true;
-        window.AmllHost.seekTo(t);
+        if (window.AmllHost && typeof window.AmllHost.postMessage === "function") {
+          window.AmllHost.postMessage("seek:" + Math.round(t));
+        } else {
+          // Old WebView without WebMessageListener: intercepted by shouldOverrideUrlLoading.
+          window.location.href =
+            "https://appassets.androidplatform.net/user/seek/" + Math.round(t);
+        }
       }
     });
   }

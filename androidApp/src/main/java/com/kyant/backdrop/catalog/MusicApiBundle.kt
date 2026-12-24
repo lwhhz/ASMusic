@@ -85,8 +85,11 @@ internal object MusicApiBundle {
                 host.outputStream().use { input.copyTo(it, 16 * 1024) }
             }
             marker.writeText(VERSION)
-            Log.i(TAG, "extracted music-api v" + VERSION + " files=" + files +
-                " ms=" + (System.currentTimeMillis() - started))
+            Log.i(
+                TAG,
+                "extracted music-api v" + VERSION + " files=" + files +
+                    " ms=" + (System.currentTimeMillis() - started),
+            )
             base
         }.onFailure { Log.e(TAG, "extract failed", it) }.getOrNull()
     }

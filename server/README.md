@@ -14,7 +14,7 @@
 ```bash
 cd server
 npm install
-npm start            # 默认 0.0.0.0:3000，可用 PORT 环境变量覆盖
+npm start            # 默认仅监听 127.0.0.1:3000，可用 PORT 环境变量覆盖
 ```
 
 Android 设备访问方式（USB 调试）：
@@ -23,9 +23,25 @@ Android 设备访问方式（USB 调试）：
 adb reverse tcp:3000 tcp:3000     # 之后 App 里填 http://127.0.0.1:3000
 ```
 
-若设备与电脑不在同一台机器，请在 App 的「设置」里填局域网/公网地址，例如
-`http://192.168.1.10:3000`。注意 `http://` 明文流量需要在 Manifest 里允许
-（本项目已设置 `android:usesCleartextTraffic="true"`）。
+若设备与电脑不在同一台机器，必须显式开放局域网监听并设置访问 token：
+
+```bash
+HOST=0.0.0.0 ASMUSIC_TOKEN='换成长随机串' npm start
+```
+
+然后在 App 的「我的 → 链接网易云账号 → 自建代理」里填写 `https://` 地址（或本机
+`adb reverse` 的 `http://127.0.0.1:3000`）以及同一个 Token。自 1.4 起 App 默认禁止
+明文 HTTP，仅放行 `127.0.0.1` / `localhost`；局域网地址请使用 HTTPS 反向代理，
+否则会被系统网络策略拒绝。
+
+## 测试
+
+```bash
+cd server
+npm test    # Node 22 内置 node --test，无需额外依赖
+```
+
+覆盖：非回环监听无 Token 拒绝启动、非法端口拦截；内置 Node 音源服务缺少/错误 Token 返回 401、正确 Token 返回健康状态、未知路由 404、超大请求体 413、正常音源解析以及卡死音源在解析超时预算内返回 timeout。
 
 ## 已实测接口（2026-11-09）
 
@@ -48,7 +64,8 @@ Cookie 不保存在本服务：客户端扫码成功后保存 Cookie，并在后
 
 `plugins/sample-source.js` 是协议 v1 的示例。App 的「设置 → JS 音乐源脚本导入」
 可导入任意 `.js` 文件，用 Rhino 执行 `sourceInfo()` / `resolve(songJson)`，
-返回值作为播放 URL；返回空字符串时回退到网易云 `/song/url/v1`。
+返回值作为播放 URL；返回空字符串或脚本失败时，App 会先尝试其他已启用的 JS 音源，
+网易云歌曲仍无可用地址时再回退到官方 `/song/url/v1` 等取流接口。
 
 仅导入可信脚本——脚本在应用进程内以任意 JS 权限运行。
 
