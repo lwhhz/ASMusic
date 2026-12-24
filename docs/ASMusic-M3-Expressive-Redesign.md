@@ -310,3 +310,10 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 两侧气泡统一 1:1 与主题色描边：`ScrubTimeBubble` 增加 `wrapContentHeight(unbounded = true, align = Alignment.Top)`，避免父级固定高度（迷你栏 80dp、播放页胶囊 72dp）把 112dp 方形画布纵向压扁——此前迷你栏气泡因此实际渲染为 112×80dp 的拉伸形状；现在迷你栏与播放页气泡均以完整 112×112dp 正方形测量。两个气泡共享 2dp 描边：亮色主题为 `lerp(primary, onPrimary, 0.36)` 的亮主题色，暗色主题为 `primary`。
 - 自动化：更新测试滚动点击辅助方法在 `performScrollTo` 后走语义点击，避免列表最后一行在视口底部被悬浮栏挡住时测试误触；`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（57 项，0 失败）、`:androidApp:assembleExpressiveDebug` 通过。
 - 真机走查（`e91fb0f`）：首页卡片与热门封面真实滚动/显示在悬浮迷你栏与导航栏下方，圆角外及两栏间可见内容；迷你栏静止长按后第二层仍为 80dp 高，气泡洪泛填充测得 `372×372px`（含 2dp 描边后 `386×386px`，比例 1.0）并带亮主题色描边；播放页长按前后布局位置一致，气泡正方形带描边浮在胶囊上方并盖住歌手/专辑控件。截图：`r11-home.png`、`r11-longpress2.png`、`r11-player.png`、`r11-cap.png`。
+
+### 9.15 第九轮补充三：播放页翻页控件与歌曲信息整组自动居中
+
+- 问题：`PlaybackCapsule` 取消气泡预留高度后，手机端播放页 `weight(1f)` 封面区吸收全部剩余高度，`PlayerStage`（上一首/下一首 + 歌名/歌手/专辑整组）紧贴播放暂停胶囊上方。
+- 修复：手机端播放页将封面与 `PlayerStage` 放入胶囊上方的同一个自适应区域。按可用高度与宽度计算封面尺寸（宽/高不够时自动缩小，最高 `340dp`），跳过控件与歌曲信息作为一个整体始终位于封面底部与播放暂停胶囊顶部之间的垂直中点：上下间距 `stageGap = (availableHeight - topGap - artSize - stageHeight) / 2`，`PlayerStage` 顶部偏移为 `topGap + artSize + stageGap`；封面距顶栏保留 `12dp`，胶囊与底栏布局保持不变。
+- 验证：新增 Robolectric 用例 `playerStageIsCenteredBetweenCoverAndPlaybackCapsule` 断言该组到封面底部与胶囊顶部的上下间距一致且大于 `24px`。`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（58 项，0 失败）、`:androidApp:assembleExpressiveDebug` 通过。
+- 真机走查（`e91fb0f`）：无障碍节点实测封面底部 `y=1538`、胶囊顶部 `y=2612`、上一首/下一首图标中心 `y=2075`（恰为中点 `2075`）；长按胶囊气泡浮出时布局位置不变。截图：`r12-home.png`、`r12-player.png`、`r12-cap.png`。

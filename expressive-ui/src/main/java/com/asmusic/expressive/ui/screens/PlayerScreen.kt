@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -552,31 +553,55 @@ private fun PlayerScreenContent(
                             modifier = Modifier.padding(horizontal = 12.dp),
                         )
                         BoxWithConstraints(
-                            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
-                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
                         ) {
-                            val artSize = minOf(maxWidth - 8.dp, maxHeight * 0.94f, 340.dp)
-                            PlayerArtwork(
+                            // The artwork, the giant skip buttons and the song credits share the
+                            // space above the playback capsule. Keep the skip + credits group
+                            // vertically centered between the cover bottom and the capsule top so
+                            // it never hugs the capsule when bubble space is no longer reserved.
+                            val horizontalPadding = 20.dp
+                            val stageHeight = (maxWidth * 0.42f).coerceIn(124.dp, 196.dp)
+                            val topGap = 12.dp
+                            val minStageGap = 12.dp
+                            val artSize =
+                                minOf(
+                                    maxWidth - horizontalPadding * 2 - 8.dp,
+                                    340.dp,
+                                    (maxHeight - topGap - stageHeight - minStageGap * 2)
+                                        .coerceAtLeast(64.dp),
+                                )
+                            val remainingGap =
+                                (maxHeight - topGap - artSize - stageHeight).coerceAtLeast(0.dp)
+                            val stageGap = remainingGap / 2
+                            val stageTop = topGap + artSize + stageGap
+                            Box(
+                                modifier = Modifier.align(Alignment.TopCenter).offset(y = topGap),
+                            ) {
+                                PlayerArtwork(
+                                    track = track,
+                                    coverOption = coverShapeOption,
+                                    breathScale = artworkBreathScale,
+                                    pulse = musicPulse,
+                                    size = artSize,
+                                    meteor = meteor,
+                                    onCompleteLike = completeCoverLike,
+                                )
+                            }
+                            PlayerStage(
                                 track = track,
-                                coverOption = coverShapeOption,
                                 breathScale = artworkBreathScale,
                                 pulse = musicPulse,
-                                size = artSize,
-                                meteor = meteor,
-                                onCompleteLike = completeCoverLike,
+                                onPrevious = controller::previous,
+                                onNext = controller::next,
+                                onOpenArtist = onOpenArtist,
+                                onOpenAlbum = onOpenAlbum,
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopCenter)
+                                        .offset(y = stageTop)
+                                        .fillMaxWidth(),
                             )
                         }
-                        PlayerStage(
-                            track = track,
-                            breathScale = artworkBreathScale,
-                            pulse = musicPulse,
-                            onPrevious = controller::previous,
-                            onNext = controller::next,
-                            onOpenArtist = onOpenArtist,
-                            onOpenAlbum = onOpenAlbum,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
                         PlaybackCapsule(
                             isPlaying = player.isPlaying,
                             positionMs = position,

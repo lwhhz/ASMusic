@@ -680,4 +680,28 @@ class ExpressiveAppRobolectricTest {
         waitForText("专辑简介会显示在这里。")
         assertTrue(rule.onAllNodesWithText("正在播放").fetchSemanticsNodes().isEmpty())
     }
+
+    @Test
+    fun playerStageIsCenteredBetweenCoverAndPlaybackCapsule() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onNodeWithContentDescription("迷你播放器").performClick()
+        waitForText("正在播放")
+
+        val cover = rule.onNodeWithContentDescription("夜航信号 封面").fetchSemanticsNode().boundsInRoot
+        val previous = rule.onNodeWithContentDescription("上一首").fetchSemanticsNode().boundsInRoot
+        val capsule = rule.onNodeWithContentDescription("暂停").fetchSemanticsNode().boundsInRoot
+        val gapAbove = previous.top - cover.bottom
+        val gapBelow = capsule.top - previous.bottom
+        assertEquals(
+            "skip/credits group should be vertically centered between cover and capsule",
+            gapAbove,
+            gapBelow,
+            4f,
+        )
+        assertTrue("expected visible spacing above the stage, got $gapAbove", gapAbove > 24f)
+    }
 }
