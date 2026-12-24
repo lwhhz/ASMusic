@@ -9,7 +9,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -45,7 +42,6 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -61,7 +57,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
@@ -210,7 +205,6 @@ fun CoverArt(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> ExpressiveSegmentedControl(
     options: List<Pair<T, String>>,
@@ -219,64 +213,97 @@ fun <T> ExpressiveSegmentedControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    ButtonGroup(
-        overflowIndicator = {},
+    Row(
         modifier = modifier.widthIn(max = 640.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         options.forEach { (value, label) ->
-            toggleableItem(
-                checked = value == selected,
+            SegmentedPill(
                 label = label,
+                checked = value == selected,
                 onCheckedChange = { checked -> if (checked) onSelect(value) },
-                icon = {},
-                weight = 1f,
                 enabled = enabled,
+                modifier = Modifier.weight(1f),
             )
         }
     }
 }
 
 /**
- * Horizontally scrollable sibling of [ExpressiveSegmentedControl] for long single-select lists
- * such as Discover's playlist categories. It keeps the exact pill language of the Library tabs
- * (tonal unselected pill, primary filled selected pill, 8dp gaps, 16dp edge padding).
+ * Wrapping grid sibling of [ExpressiveSegmentedControl] for long single-select lists such as
+ * Discover's playlist categories. Every pill shares the same equal-width, 40dp height and
+ * official Material 3 Expressive toggle shapes/colors as the Library tabs, instead of a
+ * horizontally clipped chip row.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ExpressiveScrollableSegmentedControl(
+fun ExpressiveSegmentedGrid(
     options: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
+    columns: Int,
     modifier: Modifier = Modifier,
+    horizontalPadding: Dp = AppSpacing.md,
+    horizontalSpacing: Dp = 12.dp,
+    verticalSpacing: Dp = 12.dp,
 ) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = AppSpacing.md),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    require(columns > 0) { "columns must be positive" }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
     ) {
-        options.forEach { label ->
-            val checked = label == selected
-            ToggleButton(
-                checked = checked,
-                onCheckedChange = { isChecked -> if (isChecked && !checked) onSelect(label) },
-                modifier = Modifier.height(40.dp),
-                shapes = ToggleButtonShapes(shape = CircleShape, pressedShape = CircleShape, checkedShape = CircleShape),
-                colors =
-                    ToggleButtonDefaults.colors(
-                        checkedContainerColor = MaterialTheme.colorScheme.primary,
-                        checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                contentPadding = PaddingValues(horizontal = 18.dp),
+        options.chunked(columns).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
+                horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
             ) {
-                Text(text = label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                rowItems.forEach { label ->
+                    SegmentedPill(
+                        label = label,
+                        checked = label == selected,
+                        onCheckedChange = { checked -> if (checked && label != selected) onSelect(label) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SegmentedPill(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    // Use ToggleButton directly instead of ButtonGroup.toggleableItem: the latter reserves an icon
+    // slot and asymmetric 16/24dp padding, which squeezed longer CJK labels into an off-centre
+    // overflow. ToggleButton's default shapes keep the M3 Expressive full/small/medium morph while
+    // centring the label cleanly in each equal-width pill.
+    ToggleButton(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier.height(40.dp),
+        enabled = enabled,
+        colors =
+            ToggleButtonDefaults.colors(
+                checkedContainerColor = MaterialTheme.colorScheme.primary,
+                checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+        )
     }
 }
 

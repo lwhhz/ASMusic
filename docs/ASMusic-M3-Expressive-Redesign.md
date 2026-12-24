@@ -534,3 +534,27 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 构建：`:androidApp:assembleExpressiveRelease` 通过（R8、lintVital 无新增错误/告警）；生成 `androidApp-expressive-release-unsigned.apk` 后用 `zipalign` 对齐并以 Android 调试证书签名（证书 SHA-256 `7c81667e8bdc2adc769112a4a5728ed3ce2c6830820d417bee8d056881f4e3fa`，与上一版一致），产物为 `dist/ASMusic-1.4.0-pre.4-expressive-arm64.apk`（24,538,655 B，SHA-256 `b770ba047e38da19c2d61d5a4692d714c35d760ab9eb64cc2ecd5b1f7205882d`，仅 arm64-v8a）。
 - 真机（PLK110，Android 17 / API 37）：`adb install -r` 覆盖已装 Debug 包且保留用户数据；`dumpsys package` 确认 `versionCode=85`、`versionName=1.4.0-pre.4-expressive`；冷启动后首页、封面配色与当前播放歌曲数据正常，无崩溃日志。
 - Release 手势复测：播放后先长按迷你播放器弹出气泡（`1:47 / 总长 3:19`），松手后点“下一首”切歌，再长按并横向拖动，气泡与进度条正常出现（`1:06 / 总长 5:31`），松手后播放进度跳到约 `2:07`，第三层正常恢复；确认修复在 R8 Release 包上生效。
+
+## 19. 设置/音乐库分段按钮居中修复与发现页分类按钮组重做（2026-12-24）
+
+### 19.1 文字偏右根因
+- 旧 `ExpressiveSegmentedControl` 基于 `ButtonGroup { toggleableItem(icon = {}, weight = 1f) }`。Material3 1.5.0 中 `icon` 非空（即使传空 lambda `{}`）仍会采用 `ButtonWithIconContentPadding`（start 16dp / end 24dp）并预留 8dp 图标间距，内容区整体右移。
+- 360dp 屏上设置页三列胶囊宽约 272px、内容区仅约 128px，而“跟随系统 / 仅播放页 / 完整动效 / 减少动态”四字标签实际墨迹宽约 164px，被压缩到 128px 布局盒后从左偏右的起点向右溢出，实测墨迹中心相对胶囊中心右偏约 +20px；两字标签偏 +2~5px 不等。
+- 旧发现页使用 `ExpressiveScrollableSegmentedControl`：横向滚动、`CircleShape`、按内容宽度排布，右侧第 5 个分类被裁切，且与音乐库的 M3 Expressive `ToggleButton` 形变（未选全圆角、按下小圆角、选中中圆角）不一致。
+
+### 19.2 修改
+- `expressive-ui/.../components/Components.kt`：`ExpressiveSegmentedControl` 改为等宽 `Row` + 每项 `Modifier.weight(1f)`；新增私有 `SegmentedPill` 直接使用 `ToggleButton`（不传 `shapes`，沿用官方默认形变），选中 `primary/onPrimary`、未选 `surfaceContainerHigh/onSurfaceVariant`、高 40dp、横向内边距改为对称 4dp，长标签 `maxLines = 1`。
+- 同一文件新增 `ExpressiveSegmentedGrid(options, selected, onSelect, columns, horizontalPadding = AppSpacing.md, horizontalSpacing = 12.dp, verticalSpacing = 12.dp)`：按列数分行、每行等宽 `weight(1f)`、不足列补空位，复用 `SegmentedPill`；删除旧的 `ExpressiveScrollableSegmentedControl` 及相关导入。
+- `expressive-ui/.../screens/DiscoverScreen.kt`：分类区改为 `ExpressiveSegmentedGrid`，列数按 `((maxWidth + 12.dp - AppSpacing.md * 2) / 84.dp).toInt().coerceIn(3, 8)` 自适应（72dp 最小单元 + 12dp 间距）。360dp 屏上 17 个分类排成 4 列 × 5 行（最后一行“粤语”左对齐等宽），不再横向裁切；卡片区自然下移。
+- 复用 `ExpressiveSegmentedControl` 的评论区“推荐/最热/最新”与设置页所有分组一并继承修正，无需单独改动。
+
+### 19.3 真机截图与像素核对（PLK110，1080×2354，override density 480 / 360dp）
+- 完整截图覆盖：设置页 4 屏（主题模式、封面配色、动态效果、Wi-Fi/移动网络音质、音频缓存上限、歌词字号、每周目标）、音乐库顶部四按钮、发现页 17 分类网格；Debug 覆盖安装（保留数据）下逐组测量，Release 安装后复拍发现页确认渲染一致。
+- 设置页：三列胶囊宽 272px，四字标签墨迹宽 164–165px（“跟随系统 / 完整动效 / 减少动态 / 仅播放页”），墨迹中心相对胶囊中心水平偏差由旧版约 +20px 降至 **-2.0 ~ 0.0px**（即 ≤0.6dp），垂直偏差 -1.0 ~ -0.5px；四列胶囊宽 194px（“标准/较高/高品质/无损”“512 MB/1 GB/2 GB/4 GB”“小/标准/大/特大”“5/12/17/25 小时”），最宽标签“512 MB”147px、“12 小时”138px，水平偏差 **-1.5 ~ +0.5px**，无溢出。
+- 音乐库：四胶囊宽 219px，“歌单/最近/本地/下载”水平偏差 -1.0 ~ 0.0px，垂直 -1.0 ~ 0.0px；选中态圆角矩形、未选中全圆角，与发现页一致。
+- 发现页：四列等宽胶囊宽 219px，17 个标签（含四字“影视原声”墨迹 163px、末行“粤语”）水平偏差 **-1.5 ~ +2.0px**、垂直 -1.5 ~ 0.0px；末行“粤语”0.0px 居中，选中“全部”为与音乐库一致的中圆角矩形。
+
+### 19.4 自动化与 Release 复建
+- 新增 Robolectric 用例 `discoverCategoryGridWrapsAllCategoriesIntoEqualWidthPills`：断言 17 分类全部可见、首行四列顶部对齐、各胶囊等宽（±2px 内）、末行换行，并点击“粤语”切到“粤语 · 每日推荐”。
+- 自动化全通过：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（73 项，0 失败）、`:androidApp:testExpressiveDebugUnitTest`（214 项，0 失败）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease`。
+- 重新对齐签名 Release 并覆盖 `dist/ASMusic-1.4.0-pre.4-expressive-arm64.apk`：24,526,367 B，SHA-256 `85b7ae594cea931ef7ac06769e8ecd9433797d963eef4d0296dedd01df6c831a`，版本仍为 `1.4.0-pre.4-expressive`（versionCode 85）。`adb install -r` 覆盖 Debug 并保留用户数据；`dumpsys package` 确认版本，冷启动进入发现页胶囊网格显示正常，logcat 无 `FATAL EXCEPTION`。

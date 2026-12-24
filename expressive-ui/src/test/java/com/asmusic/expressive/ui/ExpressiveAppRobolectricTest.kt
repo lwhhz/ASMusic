@@ -497,6 +497,60 @@ class ExpressiveAppRobolectricTest {
     }
 
     @Test
+    fun discoverCategoryGridWrapsAllCategoriesIntoEqualWidthPills() {
+        mount(fakePorts())
+        waitForText("每日精选")
+        rule.onNodeWithText("发现").performClick()
+        waitForText("分类歌单广场 · 按风格和心情慢慢逛")
+        waitForText("粤语")
+
+        val labels =
+            listOf(
+                "全部",
+                "华语",
+                "流行",
+                "摇滚",
+                "民谣",
+                "电子",
+                "说唱",
+                "爵士",
+                "古典",
+                "轻音乐",
+                "影视原声",
+                "游戏",
+                "动漫",
+                "欧美",
+                "日语",
+                "韩语",
+                "粤语",
+            )
+        labels.forEach { label ->
+            rule.onNodeWithText(label).assertIsDisplayed()
+        }
+        val bounds = labels.associateWith { rule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+        val expectedWidth = bounds.getValue("全部").width
+        labels.forEach { label ->
+            val pill = bounds.getValue(label)
+            assertTrue(
+                "$label pill should share the grid width, expected=$expectedWidth actual=${pill.width}",
+                kotlin.math.abs(pill.width - expectedWidth) <= 2f,
+            )
+        }
+        val firstRowTop = bounds.getValue("全部").top
+        listOf("华语", "流行", "摇滚").forEach { label ->
+            assertTrue(
+                "$label should sit on the first row",
+                kotlin.math.abs(bounds.getValue(label).top - firstRowTop) <= 2f,
+            )
+        }
+        assertTrue("华语 should be to the right of 全部", bounds.getValue("华语").left >= bounds.getValue("全部").right)
+        assertTrue("粤语 should wrap below the first row", bounds.getValue("粤语").top >= bounds.getValue("全部").bottom)
+
+        rule.onNodeWithText("粤语").performClick()
+        waitForText("粤语 · 每日推荐")
+    }
+
+    @Test
     fun playerToolbarOpensCommentsInsteadOfSecondLikeButton() {
         val seed = FakeMusicState()
         mount(fakePorts(seed))
