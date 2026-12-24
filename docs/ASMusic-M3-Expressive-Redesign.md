@@ -487,3 +487,29 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 用 adb forward + Node 进程 token 验证新服务：`GET /health` 返回 `{"ok":true,"tx":"ready","kg":"ready"}`；`POST /resolve`（带合法 token、传入任意 source）返回 404；确认用户脚本不再进入 Node 执行。
 - 自检与真实脚本：在“音源脚本”导入内置 `ChangQing v1.3.0`（长青SVIP音源）并启用，播放每日精选曲目 `PERFECT` 正常出声；重新执行完整自检显示 `21 项正常 · 2 项提醒 · 0 项异常`，其中“音源脚本”项为 `1 个已启用 · 长青SVIP音源 · QuickJS 已返回地址 · 1ms`，证明 QuickJS 在 Android 真机上实际执行脚本并返回播放地址。
 - 说明：该机 ROM 的 `logcat` 主缓冲区无应用日志（`logd` main buffer 0 B readable），因此真机验证以自检摘要、MediaSession 播放状态与实际出声/界面结果为准；测试后已通过脚本管理删除测试脚本并清理同步文件，保留设备原有脚本目录与 Debug 包（`animator_duration_scale=null`、无障碍服务未改动）。
+
+## 16. 波纹层级、默认设置与迷你播放器长按兼容性修复（2026-12-24）
+
+### 16.1 播放页封面波纹放到控件层之下
+- 问题：`CoverRipple` 的最大扩散半径会超出封面边界，而 portrait 的整块 artwork/stage 容器绘制在 `PlayerTopBar` 之后、wide 的左侧 artwork 容器与右侧控件同层，导致溢出的波纹覆盖右上角控件。
+- 改动：`PlayerScreen.kt` 仅调整层叠顺序，不裁剪波纹——portrait 的 artwork `BoxWithConstraints` 与 wide 的左侧 artwork `BoxWithConstraints` 均加 `.zIndex(-1f)`，使封面、波纹与左右大跳过按钮组成的 stage 整体位于顶栏、播放胶囊与底部 dock 等 chrome 之下；`CoverRipple` 自身的绘制逻辑与封面内部前后关系不变。
+- 真机验证：PLK110 播放中截图确认波纹在顶栏文字、右上角按钮与跳过控件下方，控件清晰不被压住。
+
+### 16.2 默认设置调整
+- 三层默认值同步修改，确保首次安装与读取缺失键时一致：
+  - `expressive-ui/.../port/MusicPorts.kt` 的 `UiPreferences`：`dynamicColor=false`、`motionMode=MotionModeUi.Full`、`showMiniLyrics=false`、`wifiQuality="exhigh"`、`audioCacheLimitMb=1024`；`coverColorMode=Off`、`wordByWord=true`、`mobileQuality="exhigh"` 原本已符合。
+  - `androidApp/src/expressive/.../LegacyMusicAdapter.kt` 的 `readExpressivePrefs()`：motion 回退 `Full`、dynamic 回退 `false`、mini lyrics 回退 `false`；cover color 仍 `Off`、theme 仍 `System`。
+  - `androidApp/src/main/.../AppConfig.kt`：`wifiQuality` 默认 `"exhigh"`、`wordByWord` 默认 `true`、`audioCacheLimitMb` 默认 `1024`（`mobileQuality` 原本 `"exhigh"`）。
+- 未提及项均未改动；设备上已有的用户偏好继续保留（实测 PLK110 已存的 `cover_color_mode=Global`、`mobile_quality=lossless` 未被覆盖，仅缺失项落到新默认）。
+
+### 16.3 迷你播放器长按进度条与气泡兼容性修复
+- 排查结论：旧逻辑在超时等待阶段，手指水平或向下移动超过 `touchSlop * 2.5`（约 20dp）即 `abandoned=true` 放弃长按，真实手指按住时的轻微滚动或提前横向拖动就会被误判；同时 `pointerInput(sheet, sheetTravelPx, reduceMotion)` 以窗口/布局相关值作 key，尺寸或 inset 波动引起重组时可能重启 `pointerInput` 协程、取消正在进行的按压。
+- 改动（`ExpressiveApp.kt` 的 `MiniPlayerBar`）：
+  - 改为 `.pointerInput(Unit)`，新增 `latestReduceMotion = rememberUpdatedState(reduceMotion)`，通过 `latestSheet/latestTravel/latestReduceMotion` 读取最新值，不再因外部参数变化重启手势协程。
+  - 移除超时等待阶段的横向/向下 abandon，改为记录 `movedBeyondTapSlop`；超时后始终进入 scrub，并以最后位置 `lastX` 作为拖动原点避免跳变；提前释放若已超过 tap slop 则不再误触发“点击打开播放页”。
+  - 向上滑打开播放页与 wide 布局原有分支保持不变。
+
+### 16.4 自动化与真机验证
+- 测试适配与新增：`miniPlayerShowsLyricsTranslationWithSwitches` 在 `showMiniLyrics` 默认关闭后显式 seed `true`；`playerDownloadOpensQualitySheetAndQueuesPickedQuality` 因默认 Wi‑Fi 音质改为 `exhigh`，选中“无损”后等待一次重组再点击下载；新增 `defaultUiPreferencesMatchReleaseDefaults`、`miniPlayerLongPressToleratesFingerMovementBeforeTimeout`、`miniPlayerLongPressWorksInWideLayout` 3 项回归测试。
+- 自动化全通过：`:expressive-ui:testDebugUnitTest`（71 项，0 失败）、`:androidApp:testExpressiveDebugUnitTest`（214 项，0 失败）、`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease`。
+- 真机（PLK110，Android 17 / API 37，1080×2354，物理密度 560 / override 480）：安装 Debug 包覆盖旧 Release 并保留用户数据；`input touchscreen swipe` 静态长按正常显示气泡与进度条；`input motionevent` 模拟 DOWN→100ms 后 MOVE（超过旧 abandon 阈值）→等待超时→继续 MOVE，气泡正常出现且进度由 1:07 调到 1:55，UP 后恢复；临时 `wm density 280` 切换 wide 布局验证长按出气泡，随后已恢复 `480`；全程未清应用数据，Redmi 设备本轮不在线。

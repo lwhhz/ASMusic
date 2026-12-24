@@ -677,6 +677,7 @@ private fun MiniPlayerBar(
     val latestDuration = rememberUpdatedState(duration)
     val latestSheet = rememberUpdatedState(sheet)
     val latestTravel = rememberUpdatedState(sheetTravelPx)
+    val latestReduceMotion = rememberUpdatedState(reduceMotion)
     val latestOnSeek = rememberUpdatedState<(Float) -> Unit> { controller.seekToFraction(it) }
     val latestOpenPlayer = rememberUpdatedState<() -> Unit> { controller.openPlayer() }
     val haptic = LocalHapticFeedback.current
@@ -686,13 +687,14 @@ private fun MiniPlayerBar(
     val barGestureModifier =
         Modifier
             .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
-            .pointerInput(sheet, sheetTravelPx, reduceMotion) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var dragChange: PointerInputChange? = null
                     var releasedEarly = false
                     var releasedConsumed = false
                     var abandoned = false
+                    var movedBeyondTapSlop = false
                     var lastX = down.position.x
                     // The timeout only guards the pre-drag detection loop. Once a vertical drag
                     // starts we leave the timeout scope before tracking it, otherwise any slow
@@ -715,16 +717,16 @@ private fun MiniPlayerBar(
                                 }
                                 val dx = change.position.x - down.position.x
                                 val dy = change.position.y - down.position.y
+                                if (abs(dx) > viewConfiguration.touchSlop || abs(dy) > viewConfiguration.touchSlop) {
+                                    movedBeyondTapSlop = true
+                                }
                                 if (dy < 0f && -dy > viewConfiguration.touchSlop && -dy > abs(dx)) {
                                     dragChange = change
                                     break
                                 }
-                                // Real thumbs roll while holding: only a deliberate sideways swipe
-                                // or downward pull cancels the long press, not normal finger jitter.
-                                if (abs(dx) > viewConfiguration.touchSlop * 2.5f || dy > viewConfiguration.touchSlop * 2.5f) {
-                                    abandoned = true
-                                    break
-                                }
+                                // Real thumbs roll while holding; do not cancel the long press on
+                                // sideways or downward movement. If the finger is released before the
+                                // timeout after moving, treat it as neither a tap nor a scrub.
                             }
                             true
                         } == null
@@ -753,7 +755,7 @@ private fun MiniPlayerBar(
                             if (activeSheet.progress >= 0.24f) {
                                 latestOpenPlayer.value()
                             } else {
-                                activeSheet.settle(0f, reduceMotion)
+                                activeSheet.settle(0f, latestReduceMotion.value)
                             }
                         }
                         // With no shared sheet (wide rail layout), the separate vertical drag
@@ -787,7 +789,7 @@ private fun MiniPlayerBar(
                             }
                         }
 
-                        releasedEarly && !abandoned && !releasedConsumed -> {
+                        releasedEarly && !abandoned && !releasedConsumed && !movedBeyondTapSlop -> {
                             latestOpenPlayer.value()
                         }
                     }

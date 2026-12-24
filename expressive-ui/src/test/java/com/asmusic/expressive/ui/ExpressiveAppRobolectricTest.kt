@@ -33,6 +33,7 @@ import com.asmusic.expressive.ui.port.MusicPorts
 import com.asmusic.expressive.ui.port.PlayModeUi
 import com.asmusic.expressive.ui.port.ThemeModeUi
 import com.asmusic.expressive.ui.port.TodayUi
+import com.asmusic.expressive.ui.port.UiPreferences
 import com.asmusic.expressive.ui.port.fakePorts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -164,7 +165,10 @@ class ExpressiveAppRobolectricTest {
 
     @Test
     fun miniPlayerShowsLyricsTranslationWithSwitches() {
-        val seed = FakeMusicState()
+        val seed =
+            FakeMusicState().apply {
+                preferences.value = preferences.value.copy(showMiniLyrics = true)
+            }
         val ports = fakePorts(seed)
         mount(ports)
         waitForText("每日精选")
@@ -851,10 +855,71 @@ class ExpressiveAppRobolectricTest {
         waitForText("无损")
         waitForText("开始下载")
         rule.onNodeWithText("无损").performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(64)
         rule.onNodeWithText("开始下载").performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle {
             assertEquals(listOf(listOf("demo:1") to "lossless"), seed.downloadRequests)
         }
+    }
+
+    @Test
+    fun defaultUiPreferencesMatchReleaseDefaults() {
+        val prefs = UiPreferences()
+        assertFalse(prefs.dynamicColor)
+        assertEquals(CoverColorModeUi.Off, prefs.coverColorMode)
+        assertEquals(MotionModeUi.Full, prefs.motionMode)
+        assertEquals("exhigh", prefs.wifiQuality)
+        assertEquals("exhigh", prefs.mobileQuality)
+        assertEquals(1024, prefs.audioCacheLimitMb)
+        assertFalse(prefs.showMiniLyrics)
+        assertTrue(prefs.wordByWord)
+    }
+
+    @Test
+    fun miniPlayerLongPressToleratesFingerMovementBeforeTimeout() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        val bar = rule.onNodeWithContentDescription("迷你播放器")
+        bar.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(80)
+        // Move sideways before the long-press timeout fires; this must not abandon the gesture.
+        bar.performTouchInput { moveTo(Offset(width * 0.2f, height / 2f)) }
+        rule.mainClock.advanceTimeBy(700)
+        waitForText("总长 3:34")
+        assertBubbleKeepsFullSize("mini player after pre-timeout movement")
+
+        bar.performTouchInput { moveTo(Offset(width * 0.8f, height / 2f)) }
+        rule.mainClock.advanceTimeBy(80)
+        bar.performTouchInput { up() }
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithText("总长 3:34").fetchSemanticsNodes().isEmpty()
+        }
+        rule.runOnIdle {
+            assertTrue(
+                "expected scrub seek near 60%, got ${seed.progress.value.positionMs}",
+                seed.progress.value.positionMs in 110_000L..145_000L,
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp-mdpi")
+    fun miniPlayerLongPressWorksInWideLayout() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        val bar = rule.onNodeWithContentDescription("迷你播放器")
+        bar.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        waitForText("总长 3:34")
+        assertBubbleKeepsFullSize("wide mini player")
+        bar.performTouchInput { up() }
     }
 
     @Test

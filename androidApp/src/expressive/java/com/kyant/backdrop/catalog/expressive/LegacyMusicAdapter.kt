@@ -1187,10 +1187,10 @@ class LegacyMusicAdapter(
             runCatching { ThemeModeUi.valueOf(expressivePrefs.getString(KEY_THEME, ThemeModeUi.System.name) ?: "") }
                 .getOrDefault(ThemeModeUi.System)
         val motion =
-            runCatching { MotionModeUi.valueOf(expressivePrefs.getString(KEY_MOTION, MotionModeUi.System.name) ?: "") }
-                .getOrDefault(MotionModeUi.System)
-        val dynamic = expressivePrefs.getBoolean(KEY_DYNAMIC_COLOR, true)
-        val showMiniLyrics = expressivePrefs.getBoolean(KEY_MINI_LYRICS, true)
+            runCatching { MotionModeUi.valueOf(expressivePrefs.getString(KEY_MOTION, MotionModeUi.Full.name) ?: "") }
+                .getOrDefault(MotionModeUi.Full)
+        val dynamic = expressivePrefs.getBoolean(KEY_DYNAMIC_COLOR, false)
+        val showMiniLyrics = expressivePrefs.getBoolean(KEY_MINI_LYRICS, false)
         val coverColor =
             runCatching {
                 CoverColorModeUi.valueOf(expressivePrefs.getString(KEY_COVER_COLOR, CoverColorModeUi.Off.name) ?: "")

@@ -105,6 +105,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.asmusic.expressive.ui.AppController
 import com.asmusic.expressive.ui.AppRoute
 import com.asmusic.expressive.ui.AppUiState
@@ -478,7 +479,12 @@ private fun PlayerScreenContent(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BoxWithConstraints(Modifier.weight(1.05f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        // The cover ripple draws past the artwork bounds; keep the artwork/stage
+                        // layer below the chrome column so it never paints over the controls.
+                        BoxWithConstraints(
+                            modifier = Modifier.weight(1.05f).fillMaxHeight().zIndex(-1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             val artSize = minOf(maxWidth * 0.82f, maxHeight * 0.62f)
                             PlayerArtwork(
                                 track = track,
@@ -554,8 +560,10 @@ private fun PlayerScreenContent(
                             dragHandleModifier = if (sheet == null) dismissDragModifier else Modifier,
                             modifier = Modifier.padding(horizontal = 12.dp),
                         )
+                        // The cover ripple draws past the artwork bounds; keep the artwork/stage
+                        // layer at the bottom so the top bar, capsule and dock stay unaffected.
                         BoxWithConstraints(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier.weight(1f).fillMaxWidth().zIndex(-1f),
                         ) {
                             // The artwork, the giant skip buttons and the song credits share the
                             // space above the playback capsule. Keep the skip + credits group

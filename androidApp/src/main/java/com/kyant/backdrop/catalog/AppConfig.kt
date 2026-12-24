@@ -285,7 +285,7 @@ class AppConfig(
 
     /** Highest default quality on Wi-Fi / mobile data (AudioQuality.level). */
     var wifiQuality: String
-        get() = prefs.getString("wifi_quality", "lossless") ?: "lossless"
+        get() = prefs.getString("wifi_quality", "exhigh") ?: "exhigh"
         set(value) {
             prefs.edit().putString("wifi_quality", value).apply()
         }
@@ -316,7 +316,7 @@ class AppConfig(
 
     // ---- lyric preferences ----
     var wordByWord: Boolean
-        get() = prefs.getBoolean("lyric_word_by_word", false)
+        get() = prefs.getBoolean("lyric_word_by_word", true)
         set(value) {
             prefs.edit().putBoolean("lyric_word_by_word", value).apply()
         }
@@ -347,7 +347,7 @@ class AppConfig(
         }
 
     var audioCacheLimitMb: Int
-        get() = prefs.getInt("audio_cache_limit_mb", 512).coerceIn(512, 20480)
+        get() = prefs.getInt("audio_cache_limit_mb", 1024).coerceIn(512, 20480)
         set(value) {
             prefs.edit().putInt("audio_cache_limit_mb", value.coerceIn(512, 20480)).apply()
         }
