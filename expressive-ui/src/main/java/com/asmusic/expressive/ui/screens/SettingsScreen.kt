@@ -292,10 +292,16 @@ fun SettingsScreen(
                 }
             }
             item(key = "diagnostics") {
-                SettingSection("诊断") {
+                SettingSection("脚本与诊断") {
+                    ActionSetting(
+                        title = "音源脚本",
+                        description = "从文件、HTTPS 链接或内置目录导入，启用、更新或删除音源脚本。",
+                        onClick = { controller.push(AppRoute.Scripts) },
+                    )
+                    SettingDivider()
                     ActionSetting(
                         title = "自检与修复",
-                        description = "检查播放内核、网络、存储与权限状态。",
+                        description = "检查播放内核、音源脚本、Node 运行环境、网络、存储与权限状态。",
                         onClick = { controller.push(AppRoute.SelfCheck) },
                     )
                 }

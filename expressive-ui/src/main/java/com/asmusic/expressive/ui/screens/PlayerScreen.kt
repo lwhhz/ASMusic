@@ -201,7 +201,9 @@ private fun PlayerScreenContent(
     val surfaceColor = MaterialTheme.colorScheme.surface
     SideEffect { onSurfaceColorChange?.invoke(surfaceColor) }
     val lyricsLoad = rememberLoad("player-lyrics", track.key) { controller.ports.lyrics.lyrics(track) }
-    var lyricsOpen by remember(track.key) { mutableStateOf(false) }
+    // Keep the lyrics sheet open when skipping from its own transport controls so the new track
+    // loads in place and the previous/next shapes can morph.
+    var lyricsOpen by remember { mutableStateOf(false) }
     var shapePickerOpen by remember(track.key) { mutableStateOf(false) }
     var commentsOpen by remember(track.key) { mutableStateOf(false) }
     var sidePanelBackProgress by remember { mutableFloatStateOf(0f) }

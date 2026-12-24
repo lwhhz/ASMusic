@@ -47,7 +47,10 @@ class SongDownloaderTest {
         tryEnqueue = { key -> f.queued.add(key); true },
         dequeue = { key -> f.queued.remove(key); f.events.add("dequeue:$key") },
         isAlreadyStored = { s -> s.id in f.storedIds },
-        resolveUrl = { s -> f.resolved.add(s.id); f.urlFor(s.id) },
+        resolveUrl = { s, _ ->
+            f.resolved.add(s.id)
+            f.urlFor(s.id)
+        },
         download = { s, url ->
             if (s.id in f.failingDownloadIds) throw IllegalStateException("disk full")
             f.downloaded.add(s.id)
@@ -91,7 +94,7 @@ class SongDownloaderTest {
             tryEnqueue = { false },
             dequeue = {},
             isAlreadyStored = { false },
-            resolveUrl = { "url" },
+            resolveUrl = { _, _ -> "url" },
             download = { _, _ -> },
             markDownloaded = {},
             notify = { f.notices.add(it) },
@@ -147,7 +150,7 @@ class SongDownloaderTest {
             tryEnqueue = { key -> f.queued.add(key); true },
             dequeue = { key -> f.queued.remove(key) },
             isAlreadyStored = { s -> s.id in f.storedIds },
-            resolveUrl = { s -> if (s.id == 2L) null else "https://cdn/${s.id}.mp3" },
+            resolveUrl = { s, _ -> if (s.id == 2L) null else "https://cdn/${s.id}.mp3" },
             download = { s, url -> f.downloaded.add(s.id) },
             markDownloaded = { s -> f.marked.add(s.id) },
             notify = { f.notices.add(it) },
@@ -180,5 +183,45 @@ class SongDownloaderTest {
             f.notices
         )
         assertTrue("即使有失败也应移出下载队列", f.queued.isEmpty())
+    }
+
+    @Test
+    fun pickedQualityIsForwardedToResolveAndPermissionRetryKeepsIt() {
+        val f =
+            Fakes().apply {
+                legacyDenied = true
+                requestResult = true
+            }
+        val resolvedQualities = CopyOnWriteArrayList<String?>()
+        val d =
+            SongDownloader(
+                legacyStorageDenied = { f.legacyDenied },
+                requestLegacyStoragePermission = { onResult ->
+                    f.requestCalls++
+                    f.legacyDenied = false
+                    onResult(true)
+                },
+                tryEnqueue = { key ->
+                    f.queued.add(key)
+                    true
+                },
+                dequeue = { key -> f.queued.remove(key) },
+                isAlreadyStored = { false },
+                resolveUrl = { s, quality ->
+                    resolvedQualities.add(quality)
+                    f.resolved.add(s.id)
+                    "https://cdn/${s.id}.mp3"
+                },
+                download = { s, _ -> f.downloaded.add(s.id) },
+                markDownloaded = { s -> f.marked.add(s.id) },
+                notify = { f.notices.add(it) },
+                runAsync = { block -> runBlocking { block() } },
+                reportFailure = { f.failures.add(it.javaClass.simpleName) },
+            )
+
+        d.enqueue(listOf(song(1)), qualityLevel = "lossless")
+
+        assertEquals(listOf("lossless"), resolvedQualities)
+        assertEquals(listOf(1L), f.downloaded)
     }
 }

@@ -7,7 +7,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -22,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -310,13 +310,21 @@ class MorphShape(
     private val morph: Morph,
     private val progress: Float,
 ) : Shape {
+    private var cachedSize: Size? = null
+    private var cachedPath: Path? = null
+
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density,
     ): Outline {
-        val path = morph.toPath(progress.coerceIn(0f, 1f), Path())
+        val cached = cachedPath
+        if (cached != null && cachedSize == size) return Outline.Generic(cached)
+        val path = Path()
+        morph.toPath(progress.coerceIn(0f, 1f), path)
         path.transform(Matrix().apply { scale(size.width, size.height) })
+        cachedSize = size
+        cachedPath = path
         return Outline.Generic(path)
     }
 }
@@ -334,8 +342,10 @@ fun rememberMorphShape(
 /**
  * Shapes a target polygon with the native AndroidX [Morph] + Compose spring animation whenever
  * [target] changes. Passing a different polygon morphs from the previous target to the new one;
- * reduce-motion jumps straight to the target.
+ * reduce-motion jumps straight to the target. The spring comes from the active Material motion
+ * scheme (Expressive spatial spring by default, Standard when motion is reduced).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun rememberMorphingShape(
     target: RoundedPolygon,
@@ -344,6 +354,7 @@ fun rememberMorphingShape(
     val from = remember { mutableStateOf(target) }
     val to = remember { mutableStateOf(target) }
     val progress = remember { Animatable(1f) }
+    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     LaunchedEffect(target, reduceMotion) {
         if (target == to.value) return@LaunchedEffect
         if (reduceMotion) {
@@ -356,12 +367,41 @@ fun rememberMorphingShape(
             progress.snapTo(0f)
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.64f, stiffness = 240f),
+                animationSpec = spatialSpec,
             )
         }
     }
+    // At rest use the same cached-outline Shape that MaterialShapes.toShape produces; building
+    // a Morph and re-evaluating its path on every draw is wasted work for the common case.
+    val settledShape = target.toExpressiveShape()
+    val settled = to.value == target && progress.value >= 1f
+    if (settled) return settledShape
     val morph = remember(from.value, to.value) { Morph(from.value, to.value) }
     return remember(morph, progress.value) { MorphShape(morph, progress.value) }
+}
+
+/**
+ * Random previous/next MaterialShapes pair that rerolls whenever [trackKey] changes, while
+ * morphing from the previous pair through [rememberMorphingShape]. Skips the outgoing pair so a
+ * skip never lands on the exact same silhouette twice in a row.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun rememberMorphingSkipPair(
+    trackKey: String,
+    reduceMotion: Boolean,
+): Pair<Shape, Shape> {
+    var shapes by remember { mutableStateOf(ExpressiveShapes.skipPair()) }
+    var lastTrackKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(trackKey) {
+        val previousKey = lastTrackKey
+        lastTrackKey = trackKey
+        if (previousKey != null && previousKey != trackKey) {
+            shapes = ExpressiveShapes.skipPair(exclude = shapes)
+        }
+    }
+    return rememberMorphingShape(shapes.first, reduceMotion) to
+        rememberMorphingShape(shapes.second, reduceMotion)
 }
 
 /**

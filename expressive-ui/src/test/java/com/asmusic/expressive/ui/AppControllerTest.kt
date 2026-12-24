@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -145,5 +146,67 @@ class AppControllerTest {
                 .isEmpty(),
         )
         assertTrue(controller.state.value.playerExpanded)
+    }
+
+    @Test
+    fun requestDownloadOpensQualitySheetAndConfirmForwardsPickedLevel() {
+        val track = seed.tracks.first()
+        controller.requestDownload(listOf(track))
+        val dialog = controller.state.value.downloadDialog
+        assertNotNull(dialog)
+        assertFalse(dialog!!.loading)
+        assertEquals(listOf("hires", "lossless", "exhigh", "standard"), dialog.options.map { it.level })
+
+        controller.confirmDownload("lossless", "无损")
+        assertNull(controller.state.value.downloadDialog)
+        assertEquals(listOf(listOf(track.key) to "lossless"), seed.downloadRequests)
+        assertEquals("已按无损音质加入下载队列：《${track.title}》", controller.state.value.message)
+    }
+
+    @Test
+    fun dismissDownloadDialogClosesSheetWithoutDownloading() {
+        controller.requestDownload(listOf(seed.tracks.first()))
+        assertNotNull(controller.state.value.downloadDialog)
+
+        controller.dismissDownloadDialog()
+        assertNull(controller.state.value.downloadDialog)
+        assertTrue(seed.downloadRequests.isEmpty())
+    }
+
+    @Test
+    fun requestDownloadRejectsLocalAndAlreadyDownloadedSongs() {
+        val local = seed.tracks.first().copy(isLocal = true)
+        controller.requestDownload(listOf(local))
+        assertNull(controller.state.value.downloadDialog)
+        assertEquals("所选歌曲已在本机", controller.state.value.message)
+
+        val downloaded = seed.tracks[1].copy(downloaded = true)
+        controller.requestDownload(listOf(downloaded))
+        assertNull(controller.state.value.downloadDialog)
+        assertEquals("所选歌曲已下载，可在音乐库的下载页管理", controller.state.value.message)
+        assertTrue(seed.downloadRequests.isEmpty())
+    }
+
+    @Test
+    fun batchDownloadConfirmReportsCount() {
+        val tracks = seed.tracks.take(3)
+        controller.requestDownload(tracks)
+        assertNotNull(controller.state.value.downloadDialog)
+
+        controller.confirmDownload("exhigh", "极高")
+        assertEquals(listOf(tracks.map { it.key } to "exhigh"), seed.downloadRequests)
+        assertEquals("已按极高音质把 3 首歌曲加入下载队列", controller.state.value.message)
+    }
+
+    @Test
+    fun deleteDownloadRemovesEntryAndRefreshesLibrary() {
+        val track = seed.tracks.first()
+        val tokenBefore = controller.state.value.refreshToken
+
+        controller.deleteDownload(track)
+
+        assertTrue(seed.removedDownloadedKeys.contains(track.key))
+        assertEquals(tokenBefore + 1, controller.state.value.refreshToken)
+        assertEquals("已删除《${track.title}》的下载", controller.state.value.message)
     }
 }

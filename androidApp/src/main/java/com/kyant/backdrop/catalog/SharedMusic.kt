@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -41,6 +42,13 @@ internal class SharedMusic(
     private val app = context.applicationContext
     private val resolver = app.contentResolver
     private val index = app.getSharedPreferences("shared_music_downloads_v1", Context.MODE_PRIVATE)
+
+    /**
+     * Metadata of completed downloads keyed by platformKey. Keeping the original platform,
+     * source id and online cover here lets a downloaded track keep its online cover, lyrics
+     * and platform label while still playing from the local file through [index].
+     */
+    private val metaIndex = app.getSharedPreferences("shared_music_downloads_meta_v1", Context.MODE_PRIVATE)
 
     fun readPermission(): String =
         if (Build.VERSION.SDK_INT >= 33) {
@@ -123,10 +131,155 @@ internal class SharedMusic(
                 val uri = Uri.parse(value)
                 if (!isReadable(uri)) continue
                 sourceKeys += key
-                songsByUri.getOrPut(value) { downloadedSong(uri) }
+                songsByUri.getOrPut(value) { downloadedSong(key, uri) }
             }
             DownloadedLibrary(sourceKeys, songsByUri.values.sortedBy { it.name.lowercase(Locale.ROOT) })
         }
+
+    /** Persist the source metadata of a completed download so scans can restore online details. */
+    fun rememberDownloadMeta(song: Song) {
+        if (song.platform == MusicPlatform.Local) return
+        val sourceId = song.sourceId.ifBlank { song.id.toString() }
+        val json =
+            JSONObject()
+                .put("platform", song.platform.id)
+                .put("sourceId", sourceId)
+                .put("name", song.name)
+                .put("artist", song.artist)
+                .put("album", song.album)
+                .put("albumId", song.albumId)
+                .put("artistId", song.artistId)
+                .put("durationMs", song.durationMs)
+                .put("coverUrl", song.coverUrl.orEmpty())
+                .put("platformExtra", song.platformExtra)
+                .put("albumSourceId", song.albumSourceId)
+                .put("artistSourceId", song.artistSourceId)
+                .put("bitrateKbps", song.bitrateKbps)
+        metaIndex.edit().putString(song.platformKey, json.toString()).apply()
+    }
+
+    /**
+     * Deletes the audio file and index records of a completed download. Returns the removed
+     * index key, or null when nothing was deleted (missing entry or file could not be removed).
+     */
+    suspend fun deleteDownload(song: Song): String? =
+        withContext(Dispatchers.IO) {
+            val key = resolveDownloadKey(song) ?: return@withContext null
+            val value = index.getString(key, null) ?: return@withContext null
+            if (!deleteMedia(Uri.parse(value))) return@withContext null
+            if (!index.edit().remove(key).commit()) return@withContext null
+            metaIndex.edit().remove(key).apply()
+            key
+        }
+
+    private fun resolveDownloadKey(song: Song): String? {
+        if (song.platform != MusicPlatform.Local) {
+            val key = song.platformKey
+            if (index.contains(key)) return key
+        }
+        val sourceUri = song.sourceId
+        if (sourceUri.isNotBlank()) {
+            return index.all.entries
+                .firstOrNull { (_, value) -> value == sourceUri }
+                ?.key
+        }
+        return null
+    }
+
+    private fun deleteMedia(uri: Uri): Boolean =
+        try {
+            when (uri.scheme) {
+                ContentResolver.SCHEME_CONTENT -> {
+                    resolver.delete(uri, null, null) > 0 || !isReadable(uri)
+                }
+
+                ContentResolver.SCHEME_FILE -> {
+                    val file = uri.path?.let(::File)
+                    file == null || !file.exists() || file.delete()
+                }
+
+                else -> {
+                    false
+                }
+            }
+        } catch (_: SecurityException) {
+            !isReadable(uri)
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: IOException) {
+            false
+        }
+
+    private fun parseDownloadKey(key: String): Pair<MusicPlatform, String>? {
+        val platform = MusicPlatform.fromId(key.substringBefore(':', missingDelimiterValue = "")) ?: return null
+        if (platform == MusicPlatform.Local) return null
+        val sourceId = key.substringAfter(':', missingDelimiterValue = "").trim()
+        return if (sourceId.isBlank()) null else platform to sourceId
+    }
+
+    private fun readDownloadMeta(key: String): Song? {
+        val raw = metaIndex.getString(key, null) ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            val platform =
+                MusicPlatform
+                    .fromId(json.optString("platform"))
+                    ?.takeIf { it != MusicPlatform.Local }
+                    ?: return@runCatching null
+            val sourceId =
+                json
+                    .optString("sourceId")
+                    .ifBlank { parseDownloadKey(key)?.second.orEmpty() }
+                    .trim()
+            if (sourceId.isBlank()) return@runCatching null
+            Song(
+                id = sourceId.toLongOrNull() ?: syntheticSongId(platform, sourceId),
+                name = json.optString("name"),
+                artist = json.optString("artist"),
+                album = json.optString("album"),
+                albumId = json.optLong("albumId", 0L),
+                durationMs = json.optLong("durationMs", 0L),
+                coverUrl = json.optString("coverUrl").takeIf { it.isNotBlank() },
+                bitrateKbps = json.optInt("bitrateKbps", 320),
+                platform = platform,
+                sourceId = sourceId,
+                downloaded = true,
+                platformExtra = json.optString("platformExtra"),
+                albumSourceId = json.optString("albumSourceId"),
+                artistSourceId = json.optString("artistSourceId"),
+                artistId = json.optLong("artistId", 0L),
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Builds a downloaded song that keeps its original remote platform when the index key or
+     * metadata allows it, so the UI can show the online cover and fetch online lyrics. Older
+     * entries without metadata still resolve platform/sourceId from the index key.
+     */
+    private fun downloadedSong(
+        key: String,
+        uri: Uri,
+    ): Song {
+        val local = downloadedSong(uri)
+        val meta = readDownloadMeta(key)
+        if (meta != null) {
+            return meta.copy(
+                name = meta.name.ifBlank { local.name },
+                artist = meta.artist.ifBlank { local.artist },
+                durationMs = if (meta.durationMs > 0L) meta.durationMs else local.durationMs,
+                sizeBytes = local.sizeBytes,
+                downloaded = true,
+            )
+        }
+        val parsed = parseDownloadKey(key) ?: return local
+        return local.copy(
+            id = parsed.second.toLongOrNull() ?: syntheticSongId(parsed.first, parsed.second),
+            platform = parsed.first,
+            sourceId = parsed.second,
+            downloaded = true,
+        )
+    }
 
     private fun downloadedSong(uri: Uri): Song {
         val value = uri.toString()
@@ -247,11 +400,14 @@ internal class SharedMusic(
                                 .take(56)
                                 .ifBlank { "ASMusic" }
                         val name = "$stem [$suffix].${format.extension}"
-                        if (Build.VERSION.SDK_INT >= 29) {
-                            writeMediaStore(song.platformKey, name, format.mime, input, declaredLength)
-                        } else {
-                            writeLegacy(song.platformKey, name, format.mime, input, declaredLength)
-                        }
+                        val result =
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                writeMediaStore(song.platformKey, name, format.mime, input, declaredLength)
+                            } else {
+                                writeLegacy(song.platformKey, name, format.mime, input, declaredLength)
+                            }
+                        rememberDownloadMeta(song)
+                        result
                     }
                 } finally {
                     connection.disconnect()

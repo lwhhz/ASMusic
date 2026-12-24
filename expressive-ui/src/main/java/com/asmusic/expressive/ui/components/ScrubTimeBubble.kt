@@ -7,8 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,10 +59,10 @@ fun ScrubTimeBubble(
             lerp(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary, 0.36f)
         }
     Surface(
-        // Parents such as the 80dp dock or the playback capsule only give their children the
-        // parent height. Measure the 1:1 shape unbounded and top-align it so constrained parents
-        // cannot squash it into a non-square rectangle.
-        modifier = modifier.wrapContentHeight(unbounded = true, align = Alignment.Top).size(size),
+        // Keep the 1:1 MaterialShape exact inside height-constrained parents such as the 80dp
+        // dock or the playback capsule. Callers that animate the bubble also measure its
+        // AnimatedVisibility layer with full size so scale/fade layers never clip the silhouette.
+        modifier = modifier.requiredSize(size).testTag("scrub-time-bubble"),
         shape = shape,
         color = containerColor,
         contentColor = contentColor,

@@ -383,10 +383,7 @@ private fun DetailDownloadButton(
     controller: AppController,
 ) {
     FilledTonalButton(
-        onClick = {
-            controller.ports.library.download(detail.tracks)
-            controller.showMessage("已把 ${detail.tracks.size} 首歌曲加入下载队列")
-        },
+        onClick = { controller.requestDownload(detail.tracks) },
         enabled = detail.tracks.isNotEmpty(),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
     ) {

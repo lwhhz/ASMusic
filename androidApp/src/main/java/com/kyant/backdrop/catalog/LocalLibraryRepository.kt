@@ -4,6 +4,7 @@ import android.content.Context
 import com.kyant.backdrop.catalog.appstore.music.MusicPlatform
 import com.kyant.backdrop.catalog.appstore.music.MusicState
 import com.kyant.backdrop.catalog.appstore.music.Song
+import com.kyant.backdrop.catalog.appstore.music.platformKey
 
 /**
  * 设备本地曲库的门面：MediaStore 扫描、已下载目录索引、本地 URI 判定。
@@ -20,7 +21,7 @@ internal class LocalLibraryRepository(
 ) {
     private val shared = SharedMusic(appContext)
 
-    /** 扫描过的本地曲目（含已下载），按 MediaStore id 索引。 */
+    /** 扫描过的设备本地曲目（仅 Local 平台，不含远程平台的已下载歌曲），按 MediaStore id 索引。 */
     @Volatile
     private var songsById: Map<Long, Song> = emptyMap()
 
@@ -43,10 +44,31 @@ internal class LocalLibraryRepository(
 
     fun downloadedKeys(): Set<String> = shared.downloadedKeys()
 
+    /** Records a completed download: online metadata is persisted and the key joins the state set. */
+    fun markDownloaded(song: Song) {
+        shared.rememberDownloadMeta(song)
+        state.addDownloadedKey(song.platformKey)
+    }
+
+    /** Persists online metadata resolved later for a legacy download that only stored key → URI. */
+    fun rememberDownloadMeta(song: Song) {
+        shared.rememberDownloadMeta(song)
+    }
+
     suspend fun download(
         song: Song,
         url: String,
     ): String = shared.download(song, url)
+
+    /** Deletes a completed download from disk and from the index with its downloaded flag. */
+    suspend fun deleteDownload(song: Song): Boolean {
+        val removedKey = shared.deleteDownload(song) ?: return false
+        state.removeDownloadedKey(removedKey)
+        if (song.platform == MusicPlatform.Local) {
+            songsById = songsById - song.id
+        }
+        return true
+    }
 
     /** 全盘扫描本地音乐，并刷新“已下载”标记。 */
     suspend fun scan(): List<Song> {
@@ -65,7 +87,8 @@ internal class LocalLibraryRepository(
         val library = shared.scanDownloads()
         val finishedWhileScanning = state.downloadedSongKeys - keysBeforeScan
         state.addDownloadedKeys(library.sourceKeys + finishedWhileScanning)
-        songsById = songsById + library.songs.associateBy { it.id }
+        // Downloaded songs keep their remote platform (so online lyrics/cover keep working);
+        // only actual device-local songs belong in the local id index used for lyric guards.
         return library.songs
     }
 

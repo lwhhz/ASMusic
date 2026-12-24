@@ -28,6 +28,50 @@ data class TrackUi(
         }
 }
 
+/** One selectable download quality tier shown in the download-quality sheet. */
+@Immutable
+data class DownloadQualityUi(
+    val level: String,
+    val label: String,
+    val shortLabel: String = "",
+    /** e.g. "320 kbps · 约 8.4 MB" or "需要会员". */
+    val detail: String = "",
+    val available: Boolean = true,
+)
+
+/**
+ * Fallback tiers used when a song's real availability cannot be queried (other platforms,
+ * offline, or batches mixing several songs). Levels match the AudioQuality protocol levels.
+ */
+fun defaultDownloadQualities(durationMs: Long = 0L): List<DownloadQualityUi> {
+    val tiers =
+        listOf(
+            Triple("hires", "Hi-Res", "HR") to 1600,
+            Triple("lossless", "无损", "SQ") to 900,
+            Triple("exhigh", "极高", "320K") to 320,
+            Triple("standard", "标准", "128K") to 128,
+        )
+    return tiers.map { (tier, kbps) ->
+        val (level, label, short) = tier
+        DownloadQualityUi(
+            level = level,
+            label = label,
+            shortLabel = short,
+            detail = listOf("$kbps kbps", estimatedSizeText(durationMs, kbps)).filter { it.isNotBlank() }.joinToString(" · "),
+            available = true,
+        )
+    }
+}
+
+private fun estimatedSizeText(
+    durationMs: Long,
+    kbps: Int,
+): String {
+    if (durationMs <= 0L) return ""
+    val bytes = durationMs / 1000.0 * kbps * 1000.0 / 8.0
+    return "约 " + String.format(java.util.Locale.ROOT, "%.1f", bytes / (1024.0 * 1024.0)) + " MB"
+}
+
 enum class PlaylistKindUi {
     Playlist,
     Album,
@@ -349,6 +393,25 @@ data class SelfCheckRowUi(
     val group: String = "",
 )
 
+@Immutable
+data class ScriptUi(
+    val id: String,
+    val name: String,
+    val version: String,
+    val description: String,
+    val enabled: Boolean,
+    val catalogId: String = "",
+    val sourceUrl: String = "",
+)
+
+@Immutable
+data class ScriptSourceUi(
+    val id: String,
+    val name: String,
+    val url: String,
+    val sha256: String,
+)
+
 interface PlayerPort {
     val session: StateFlow<PlayerUiState>
     val progress: StateFlow<PlaybackProgress>
@@ -443,7 +506,17 @@ interface LibraryPort {
 
     suspend fun requestLocalPermission(): Boolean
 
-    fun download(tracks: List<TrackUi>)
+    /** Quality choices for the download sheet; single tracks report real availability. */
+    suspend fun downloadQualities(tracks: List<TrackUi>): List<DownloadQualityUi> = defaultDownloadQualities()
+
+    /** Queues [tracks] for offline download at [qualityLevel] (null follows the default quality). */
+    fun download(
+        tracks: List<TrackUi>,
+        qualityLevel: String? = null,
+    )
+
+    /** Deletes one completed download; returns true when the file and index entry are gone. */
+    suspend fun deleteDownload(track: TrackUi): Boolean = false
 }
 
 interface LyricsPort {
@@ -559,6 +632,33 @@ interface SettingsPort {
     fun appVersion(): String
 }
 
+interface ScriptsPort {
+    val scripts: StateFlow<List<ScriptUi>>
+
+    /** Short commit hash of the pinned built-in script catalog. */
+    val catalogCommit: String
+
+    val catalogSources: List<ScriptSourceUi>
+
+    /** Opens the host file picker; the chosen .js file is imported by the host. */
+    fun openFilePicker()
+
+    fun setEnabled(
+        id: String,
+        enabled: Boolean,
+    )
+
+    fun remove(id: String)
+
+    fun loadSample()
+
+    suspend fun importFromUrl(
+        url: String,
+        catalogId: String = "",
+        expectedSha256: String = "",
+    ): ScriptUi?
+}
+
 interface ArtworkPort {
     suspend fun image(
         url: String,
@@ -576,6 +676,7 @@ data class MusicPorts(
     val comments: CommentsPort,
     val accounts: AccountsPort,
     val settings: SettingsPort,
+    val scripts: ScriptsPort,
     val artwork: ArtworkPort,
     val audio: AudioReactivePort = AudioReactivePort.Silent,
 )

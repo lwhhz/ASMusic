@@ -24,7 +24,7 @@ internal class SongDownloader(
     private val tryEnqueue: (String) -> Boolean,
     private val dequeue: (String) -> Unit,
     private val isAlreadyStored: suspend (Song) -> Boolean,
-    private val resolveUrl: suspend (Song) -> String?,
+    private val resolveUrl: suspend (Song, String?) -> String?,
     private val download: suspend (Song, String) -> Unit,
     private val markDownloaded: (Song) -> Unit,
     private val notify: (String) -> Unit,
@@ -33,7 +33,10 @@ internal class SongDownloader(
 ) {
     private val mutex = Mutex()
 
-    fun enqueue(songs: List<Song>) {
+    fun enqueue(
+        songs: List<Song>,
+        qualityLevel: String? = null,
+    ) {
         val batch = DownloadPolicy.batch(songs)
         if (batch.isEmpty()) {
             notify("所选歌曲已在本机")
@@ -42,7 +45,7 @@ internal class SongDownloader(
         if (legacyStorageDenied()) {
             requestLegacyStoragePermission { granted ->
                 when (granted) {
-                    true -> enqueue(batch)
+                    true -> enqueue(batch, qualityLevel)
                     false -> notify("请允许存储权限后再下载")
                     null -> notify("请在应用内开启存储权限后再下载")
                 }
@@ -55,10 +58,13 @@ internal class SongDownloader(
             return
         }
         notify("已排队下载 " + added.size + " 首")
-        runAsync { runBatch(added) }
+        runAsync { runBatch(added, qualityLevel) }
     }
 
-    private suspend fun runBatch(added: List<Song>) {
+    private suspend fun runBatch(
+        added: List<Song>,
+        qualityLevel: String?,
+    ) {
         var saved = 0
         var skipped = 0
         try {
@@ -69,7 +75,7 @@ internal class SongDownloader(
                         if (isAlreadyStored(song)) {
                             skipped++
                         } else {
-                            val url = resolveUrl(song) ?: continue
+                            val url = resolveUrl(song, qualityLevel) ?: continue
                             download(song, url)
                             saved++
                         }

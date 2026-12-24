@@ -135,8 +135,21 @@ class MusicBridgeImpl(
 
     override suspend fun scanDownloadedMusic(): List<Song> =
         withContext(Dispatchers.Main.immediate) {
-            localLibrary.scanDownloads()
+            localLibrary.scanDownloads().also { songs ->
+                // Downloaded songs carry their original platform/sourceId; remembering them keeps
+                // platform guards (foreign ids), song details and online lyrics consistent.
+                songs.forEach { rememberSong(it) }
+            }
         }
+
+    override suspend fun deleteDownloadedSong(song: Song): Boolean =
+        withContext(Dispatchers.IO) {
+            localLibrary.deleteDownload(song)
+        }
+
+    override fun rememberDownloadedMeta(song: Song) {
+        localLibrary.rememberDownloadMeta(song)
+    }
 
     private val songDownloader by lazy {
         SongDownloader(
@@ -158,9 +171,11 @@ class MusicBridgeImpl(
             tryEnqueue = { key -> queuedDownloads.add(key) },
             dequeue = { key -> queuedDownloads.remove(key) },
             isAlreadyStored = { song -> withContext(Dispatchers.IO) { localLibrary.uriFor(song) } != null },
-            resolveUrl = { song -> resolveUrl(song, updatePlaybackQuality = false) },
+            resolveUrl = { song, qualityLevel ->
+                resolveUrl(song, updatePlaybackQuality = false, qualityLevel = qualityLevel)
+            },
             download = { song, url -> localLibrary.download(song, url) },
-            markDownloaded = { song -> st.addDownloadedKey(song.platformKey) },
+            markDownloaded = { song -> localLibrary.markDownloaded(song) },
             notify = { message -> showToast(message) },
             runAsync = { block -> scope.launch { block() } },
             reportFailure = { error ->
@@ -169,8 +184,11 @@ class MusicBridgeImpl(
         )
     }
 
-    override fun downloadSongs(songs: List<Song>) {
-        songDownloader.enqueue(songs)
+    override fun downloadSongs(
+        songs: List<Song>,
+        qualityLevel: String?,
+    ) {
+        songDownloader.enqueue(songs, qualityLevel)
     }
 
     private suspend fun localPlaybackUri(song: Song): String? =
@@ -325,8 +343,15 @@ class MusicBridgeImpl(
     /** Resolved LX script URLs, valid for a short window to avoid re-running the script. */
     private val scriptUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
-    /** 脚本导入 / 持久化 / 启用删除都在 ScriptRepository 里；脚本变化时顺带清掉解析缓存。 */
-    private val scriptRepository = ScriptRepository(config) { scriptUrlCache.clear() }
+    /**
+     * 脚本导入 / 持久化 / 启用删除都在 ScriptRepository 里；脚本变化时清掉解析缓存，
+     * 并把当前启用的脚本同步到 node_sources，避免刚启用脚本就被自检报「脚本文件缺失」。
+     */
+    private val scriptRepository =
+        ScriptRepository(config) {
+            scriptUrlCache.clear()
+            runCatching { sourceScriptWriter.rewrite(config.scripts) }
+        }
 
     init {
         // Called by MusicPlayer.toggle() after a network/IO error. Re-resolve the
@@ -439,6 +464,7 @@ class MusicBridgeImpl(
         st.systemAnimationsOff = MotionPolicy.systemAnimationsOff(systemAnimatorDurationScale())
         scriptRepository.refresh(st)
         scope.launch {
+            withContext(Dispatchers.IO) { runCatching { sourceScriptWriter.rewrite(config.scripts) } }
             st.recentSongs = withContext(Dispatchers.IO) { cache.recentSongs(20) }
             st.cacheInfo =
                 withContext(Dispatchers.IO) {

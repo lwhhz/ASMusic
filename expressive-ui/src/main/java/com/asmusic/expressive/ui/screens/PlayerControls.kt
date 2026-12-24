@@ -55,14 +55,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,11 +93,10 @@ import com.asmusic.expressive.ui.components.SeekCapsule
 import com.asmusic.expressive.ui.components.ShapedIconButton
 import com.asmusic.expressive.ui.components.expressivePressScale
 import com.asmusic.expressive.ui.components.playModeIcon
-import com.asmusic.expressive.ui.design.ExpressiveShapes
 import com.asmusic.expressive.ui.design.LocalReduceMotion
 import com.asmusic.expressive.ui.design.MusicPulseState
 import com.asmusic.expressive.ui.design.PlayerCoverShapeOption
-import com.asmusic.expressive.ui.design.rememberMorphingShape
+import com.asmusic.expressive.ui.design.rememberMorphingSkipPair
 import com.asmusic.expressive.ui.port.LyricsUi
 import com.asmusic.expressive.ui.port.TrackUi
 import kotlinx.coroutines.withTimeoutOrNull
@@ -189,18 +183,7 @@ internal fun PlayerStage(
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
-    var skipShapes by remember { mutableStateOf(ExpressiveShapes.skipPair()) }
-    var lastTrackKey by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(track.key) {
-        if (lastTrackKey == null) {
-            lastTrackKey = track.key
-        } else if (lastTrackKey != track.key) {
-            skipShapes = ExpressiveShapes.skipPair(exclude = skipShapes)
-            lastTrackKey = track.key
-        }
-    }
-    val previousShape = rememberMorphingShape(skipShapes.first, reduceMotion)
-    val nextShape = rememberMorphingShape(skipShapes.second, reduceMotion)
+    val (previousShape, nextShape) = rememberMorphingSkipPair(track.key, reduceMotion)
     // No clip on the stage/lane: the giant buttons scale up with playback energy and morph
     // between MaterialShapes, so clipping to the lane cuts their top/bottom edges. The window
     // itself keeps the intended two-thirds reveal at the left/right screen edges.
@@ -479,8 +462,11 @@ internal fun PlayerBottomDock(
                     }
                     ExpressiveIconButton(
                         onClick = {
-                            controller.ports.library.download(listOf(track))
-                            controller.showMessage("已把《${track.title}》加入下载队列")
+                            if (player.downloadedKeys.contains(track.key) || track.downloaded) {
+                                controller.showMessage("已下载，可在音乐库的下载页管理")
+                            } else {
+                                controller.requestDownload(listOf(track))
+                            }
                         },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     ) {

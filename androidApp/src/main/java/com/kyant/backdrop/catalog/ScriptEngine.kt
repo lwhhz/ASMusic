@@ -3,10 +3,10 @@ package com.kyant.backdrop.catalog
 /**
  * Reads source metadata without executing the script.
  *
- * Playback execution lives in the Node runtime. Import-time metadata is taken
- * from the header comment when present; scripts without one are recognized by
- * protocol markers and get a filename-based fallback name instead of being run
- * in the app process.
+ * Playback execution lives in the isolated QuickJS sandbox
+ * ([QuickJsSourceResolver]). Import-time metadata is taken from the header
+ * comment when present; scripts without one are recognized by protocol markers
+ * and get a filename-based fallback name instead of being executed during import.
  */
 object ScriptEngine {
     data class Info(

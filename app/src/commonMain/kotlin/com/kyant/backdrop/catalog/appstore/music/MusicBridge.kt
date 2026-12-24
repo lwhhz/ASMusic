@@ -529,9 +529,22 @@ interface MusicBridge {
     suspend fun redeemQr(): Boolean = false
 
     // ---- Offline music ----
-    fun downloadSongs(songs: List<Song>) {
+    /**
+     * Queues [songs] for offline download. [qualityLevel] is the user-picked AudioQuality level
+     * (null keeps the historical default based on the network setting).
+     */
+    fun downloadSongs(
+        songs: List<Song>,
+        qualityLevel: String? = null,
+    ) {
         if (songs.isNotEmpty()) showToast("当前平台不支持下载")
     }
+
+    /** Deletes a completed download (audio file + index + downloaded flag). */
+    suspend fun deleteDownloadedSong(song: Song): Boolean = false
+
+    /** Persists online metadata resolved later for legacy downloads that only stored key → URI. */
+    fun rememberDownloadedMeta(song: Song) {}
 
     /** Return device audio with MusicPlatform.Local and its content URI in Song.sourceId. */
     suspend fun scanLocalMusic(): List<Song> = emptyList()

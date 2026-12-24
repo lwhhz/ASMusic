@@ -27,7 +27,7 @@ internal object OfficialStreamPolicy {
     /** How long JS resolution/probing runs before the official fallback is allowed to win. */
     const val OFFICIAL_GRACE_MS = 500L
 
-    /** Cap for one Node source-resolution batch. */
+    /** Cap for one QuickJS source-resolution batch. */
     const val NODE_RESOLVE_BUDGET_MS = 4_500L
 
     /** Cap for probing JS candidate URLs before falling back. */

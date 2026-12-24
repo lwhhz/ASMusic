@@ -141,6 +141,8 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     // WebViewAssetLoader (local https origin) + addWebMessageListener for AMLL lyrics
     implementation("androidx.webkit:webkit:1.12.1")
+    // 受限 JS 运行时：用户音源脚本在 QuickJS 中执行，不再进入 Node vm / 主进程宿主对象。
+    implementation("io.github.dokar3:quickjs-kt-android:1.1.4")
     implementation(project(":app"))
 
     // Netease API proxy client + QR/Cookie login
@@ -157,6 +159,17 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
     "expressiveImplementation"(project(":expressive-ui"))
 }
+
+// quickjs-kt 的 Android 产物只带手机 ABI 的原生库；JVM 单测运行时换成带桌面 JNI 的 jvm 产物，
+// 这样 QuickJS 沙箱的隔离与超时用例可以在本机直接跑，不必每次都上真机。
+configurations
+    .matching { it.name.endsWith("UnitTestRuntimeClasspath") }
+    .configureEach {
+        resolutionStrategy.dependencySubstitution {
+            substitute(module("io.github.dokar3:quickjs-kt-android"))
+                .using(module("io.github.dokar3:quickjs-kt-jvm:1.1.4"))
+        }
+    }
 
 ktlint {
     version.set("1.8.0")

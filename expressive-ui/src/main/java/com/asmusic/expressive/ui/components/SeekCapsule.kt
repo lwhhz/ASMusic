@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
@@ -238,7 +239,13 @@ fun SeekCapsule(
         val bubbleOffsetPx = with(density) { bubbleX.roundToPx() }
         AnimatedVisibility(
             visible = scrubbing,
-            modifier = Modifier.align(Alignment.TopStart).offset { IntOffset(bubbleOffsetPx, bubbleOverflowPx) },
+            // Measure the animated layer unbounded and top-align it so the scale/fade layer
+            // covers the full 112dp bubble while the capsule root keeps its 72dp height.
+            modifier =
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(bubbleOffsetPx, bubbleOverflowPx) }
+                    .wrapContentHeight(unbounded = true, align = Alignment.Top),
             enter =
                 fadeIn(tween(if (reduceMotion) 0 else 110)) +
                     scaleIn(tween(if (reduceMotion) 0 else 140), initialScale = 0.88f),

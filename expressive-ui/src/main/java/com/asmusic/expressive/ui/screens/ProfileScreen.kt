@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -182,9 +183,16 @@ fun ProfileScreen(
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 18.dp))
                     ProfileEntry(
+                        icon = Icons.Rounded.Extension,
+                        title = "音源脚本",
+                        subtitle = "导入、启用与管理本地或在线脚本",
+                        onClick = { controller.push(AppRoute.Scripts) },
+                    )
+                    HorizontalDivider(Modifier.padding(horizontal = 18.dp))
+                    ProfileEntry(
                         icon = Icons.Rounded.FactCheck,
                         title = "诊断与修复",
-                        subtitle = "检查播放、网络与存储",
+                        subtitle = "检查播放、音源脚本、网络与存储",
                         onClick = { controller.push(AppRoute.SelfCheck) },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 18.dp))

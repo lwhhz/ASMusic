@@ -212,10 +212,12 @@ internal class FullSelfCheckRunner(
 
         // ---------------- 音源与歌词源 ----------------
         val scriptVerdict = SelfCheckPolicy.scriptCheck(enabledScriptNames(), missingScriptCount())
+        val scriptDetail =
+            QuickJsSourceResolver.lastRunSummary?.let { "${scriptVerdict.detail} · $it" } ?: scriptVerdict.detail
         when (scriptVerdict.level) {
-            SelfCheckLevel.Pass -> ok("音源与歌词源", "音源脚本", scriptVerdict.detail)
-            SelfCheckLevel.Warn -> warn("音源与歌词源", "音源脚本", scriptVerdict.detail)
-            SelfCheckLevel.Fail -> fail("音源与歌词源", "音源脚本", scriptVerdict.detail)
+            SelfCheckLevel.Pass -> ok("音源与歌词源", "音源脚本", scriptDetail)
+            SelfCheckLevel.Warn -> warn("音源与歌词源", "音源脚本", scriptDetail)
+            SelfCheckLevel.Fail -> fail("音源与歌词源", "音源脚本", scriptDetail)
         }
         val (ttml, kugouKrc, wordByWord) = lyricToggles()
         ok(

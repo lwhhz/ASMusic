@@ -143,7 +143,7 @@ classic 已废弃，不再作为性能或体验对照基线。
 
 1. **自适应范围（已确认不做折叠屏）**：已实现并测试 `<600dp` 底部导航、`>=600dp` 左侧 NavigationRail、`>=600dp` 展开播放器常驻右侧面板（列表保持可见）、`>=600dp` 详情页左右双栏、`>=720dp` 全屏播放器双栏、宽屏面板内队列二级页；已在 OnePlus OPD2409 平板横竖屏真机走查并通过 700dp/840dp Robolectric 配置。经确认本轮不适配折叠手机/铰链姿态。
 2. **无障碍与预测性返回范围（已确认不做 TalkBack 走查）**：核心可点击控件保留中文 `contentDescription` 或文本语义，Compose 语义测试已定位按钮；一级页面返回已改用 `PredictiveBackHandler` 并按手势进度做缩放/淡化预览，播放器全屏层仍用 `BackHandler` 收起、弹层走系统默认返回；未在真机手势导航中逐帧观察预测性返回动画。RTL 仅用 `ar-rXA-ldrtl` 伪语言验证导航/页面不崩，未逐页检查镜像细节。TalkBack 完整流程按要求不执行。
-3. **性能基线首轮已量化，场景仍可扩展**：上表已记录 Expressive 在平板上的冷启动、信息流滑动帧与内存基线；歌单长列表滚动、播放器展开/收起的逐项 P90 与内存尚未单独脚本化采集，后续迭代可补充。
+3. **性能基线首轮已量化，场景收集已脚本化**：上表已记录 Expressive 在平板上的冷启动、信息流滑动帧与内存基线；歌单长列表滚动、播放器展开/收起已由 `scripts/measure-expressive-scenarios.sh` 按轮采集 gfxinfo 分位与 TOTAL PSS（见第 12 节与 `artifacts/expressive-perf-20261224/`）。实测暴露的歌单滚动 P90 偏抖与播放器首次展开重帧留待后续单独立项优化。
 4. **登录态深度流程**：Expressive 与 classic 均已在平板登录真实账号；已用真实账号数据走查今天页、发现页与音乐库的歌单/封面展示。登录后的心动池同步、喜欢同步、下载与本地权限实际音乐写入仍建议逐项完整走查；适配器字段映射已由 `LegacyMusicMappingTest` 覆盖。classic 已废弃，不再作为对照对象。
 5. **设备 Compose 测试执行环境**：按当前决定跳过 `:expressive-ui:connectedDebugAndroidTest`（无其他可用设备）；`androidTest` 用例保留并可编译，供后续 CI/模拟器执行，本机自动化以 Robolectric Compose 用例为准。
 6. **搜索与重排交互细节**：搜索已实现输入 350ms 防抖自动查询，并用 `requestId` 丢弃过期响应（显式提交仍立即触发并写入历史，自动搜索不污染历史）；队列已支持专属拖拽柄直接上下拖动重排、拖到可视区域上下边缘自动滚动、稳定键避免换序重建打断手势，并保留上/下移按钮。
@@ -180,7 +180,7 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 平板真机（OnePlus OPD2409，Android 17 / API 37，2400×3392 @420dpi）：首页今日推荐/心动模式双卡并排；登录态点击“开启心动”成功播放并提示“已开启心动模式：红心老歌与新歌交替推荐”；发现页分类切换（华语）与进入歌单详情（28 首）正常；播放页右下工具栏仅顶部一个喜欢图标、底部评论入口可打开评论区；设置“全局”时首页/我的/评论 Sheet 随封面变为暖黄配色，“仅播放页”时首页恢复中性主题而右侧播放面板仍保持封面暖黄配色。
 
 ### 8.6 下一轮待办（用户已指定）
-- 下载音质选择弹窗、已下载歌曲删除、下载与本地歌曲的在线封面/歌词适配；本轮不扩展实现。
+- 下载音质选择弹窗、已下载歌曲删除、下载与本地歌曲的在线封面/歌词适配；本轮不扩展实现。（已于第 10 节完成）
 
 ## 9. 正式版界面：评论区 UI 打磨与 MaterialShapes 融入（2026-12-24）
 
@@ -323,3 +323,167 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 合入前在 `expressive` 当前提交 `8afc819` 建立备份分支 `backup/expressive-pre-promote-20261224` 与标签 `backup-expressive-pre-promote-20261224`，随时可整分支回退；`experiment/material-shapes` 保留在 `1f2cf2e` 作为过程现场。
 - 在 `expressive` 上以 `--no-ff` 合入 `experiment/material-shapes`，生成合并提交 `0e213cf`（`merge: 将 MaterialShapes 实验 UI 转正为 expressive 正式界面`）；`main` 保持不动，仍作为 classic 归档。
 - 转正后在同一代码上复验：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（58 项，0 失败）、`:expressive-ui:compileDebugAndroidTestKotlin`、`:androidApp:testExpressiveDebugUnitTest`（195 项，0 失败）、`:androidApp:assembleExpressiveDebug` 与 `:androidApp:assembleExpressiveRelease` 全部通过，确认实验 UI 已是官方 `expressive` 分发代码的一部分。
+
+## 10. 下载体验补齐：音质选择弹窗、已下载删除与在线封面/歌词适配（2026-12-24）
+
+按 8.6 的三项待办逐项落地，只补齐 Expressive 前端与适配层能力，不改变既有播放与下载主流程。
+
+### 10.1 下载音质选择弹窗
+- 端口：`LibraryPort.downloadQualities(tracks)` 返回 `DownloadQualityUi` 列表，`download(tracks, qualityLevel)` 接收用户所选音质；`FakeMusicPorts` 同步支持并记录请求，便于单测断言。
+- 适配层：单曲（网易云）调用 `bridge.songQualities` 展示真实可用音质、码率/大小与会员锁定状态（锁定项置灰不可选；过滤无对应音质阶梯的 192K“较高”档，避免选了却静默降到 128K）；批量或其他平台回退到 `Hi-Res / 无损 / 极高 / 标准` 四档并按时长估算大小。选中档位经 `MusicBridge.downloadSongs(songs, qualityLevel)` → `SongDownloader` → `resolveUrl(..., qualityLevel)` 透传；旧系统存储权限授权后重试仍保留已选音质。
+- UI：新增 `DownloadQualitySheet`（M3 Expressive 底部弹窗），由 `AppController.requestDownload` 统一拉起，详情页“下载”与播放页下载按钮共用；已在本机/已下载歌曲不弹空弹窗而给出提示；默认选中设置里的默认音质，加载中显示波浪进度指示器。
+
+### 10.2 已下载歌曲删除
+- `SharedMusic.deleteDownload`：按平台 key（或本地 URI 反查）定位索引，删除 MediaStore/文件音频、索引与在线元数据；删除失败时保留索引并返回失败。
+- `MusicBridge.deleteDownloadedSong` → `LocalLibraryRepository.deleteDownload`：成功后同步移除 `state.downloadedSongKeys`；接入 `LibraryPort.deleteDownload`。
+- UI：音乐库“下载”页每行增加删除按钮，二次确认弹窗后执行删除并刷新列表、Snackbar 提示结果。
+
+### 10.3 下载与本地歌曲的在线封面/歌词适配
+- 下载元数据：下载完成（含已存在跳过）时把原平台、`sourceId`、歌名、歌手、专辑、时长、在线封面等写入 `shared_music_downloads_meta_v1`；扫描下载时恢复为原平台歌曲（而非 `Local`），因此封面直接加载在线地址、歌词/评论按原平台与真实 id 获取，而播放仍通过下载索引读取本地文件；旧版仅存 key→URI 的下载仍可从 key 解析平台与 `sourceId`，无封面时走在线匹配。真机实测发现旧下载仅靠文件名匹配会因“歌名 - 歌手”文件名格式失败，因此下载列表会对缺封面/未知歌手的旧下载调用 `songDetail(id)` 补全在线信息，并通过 `MusicBridge.rememberDownloadedMeta` 回写元数据持久化，后续扫描直接命中。
+- 本地歌曲匹配：新增 `LocalTrackMatcher`，按歌名 + 歌手 + 时长在网易云搜索结果中打分（Dice 字符相似度、歌手匹配、时长容差；相差超过 20 秒视为不同版本）选出最可信匹配；结果内存 + `SharedPreferences` 持久化缓存、同曲并发去重、失败做 10 分钟负缓存、并发搜索上限 2。
+- 在线封面：本地歌曲与缺少封面元数据的旧下载通过 `LocalOnlineCover` 伪 URL 交给 `ArtworkPort`，匹配成功后懒加载真实封面并派生色板；本地歌单封面使用首曲封面提示；歌词分享海报对本地歌曲先匹配封面再出图。
+- 在线歌词：`LyricsPort.lyrics` 对 `Local` 歌曲先匹配在线曲目，再沿用原歌词链路；匹配不到时提示“未匹配到在线歌词”。
+- 下载目录扫描不再把已下载歌曲写入本地 id 索引（`songsById` 仅收录真正的 `Local` 曲目），避免远程歌曲真实 id 被误判为本地歌曲而拦截在线歌词。
+
+### 10.4 本轮验证
+- 自动化：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:expressive-ui:testDebugUnitTest`（65 项，0 失败；含新增下载弹窗/删除/本地与已下载提示等 5 项单测与 2 项 Robolectric UI 测试）、`:androidApp:testExpressiveDebugUnitTest`（203 项，0 失败；含新增 `OnlineAdaptationTest` 8 项）、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease` 全部通过。说明：`androidApp` 主源集与 androidTest 源集在未改动文件/既有段落（`MusicPlayer.kt`、`LegacyAudioAnalyzer.kt`、`SongDownloaderTest.kt` 存量代码）仍有原仓库的 ktlint 告警，本轮改动与新增文件未新增告警。
+- 未覆盖：真机/模拟器上的实际下载、删除与本地歌曲匹配交互未在本地运行（仅通过 JVM/Robolectric 单测与编译构建验证；真机实测结果见 10.5）。
+
+### 10.5 真机实测（2026-12-24，Redmi 23013RK75C / Android 17 / 1440×3200）
+- 安装：`:androidApp:assembleExpressiveDebug` 安装覆盖到真机（保留原数据），启动与播放正常，全程无崩溃。
+- 音质弹窗与下载：播放页点下载弹出“选择下载音质”，网易云单曲展示真实 7 档：超清母带(JM)/沉浸环绕声(Sky) 置灰“需要会员”，高清环绕声(JE) 高解析音源，Hi-Res 1578 kbps · 约 36.1 MB，无损 808 kbps · 约 18.5 MB，极高 320 kbps · 约 7.3 MB，标准 128 kbps · 约 2.9 MB（无 192K 档）。改选“极高 320K”后开始下载，MediaStore 落盘文件约 7.3 MB（与估算吻合），`shared_music_downloads_v1` 新增记录、`shared_music_downloads_meta_v1` 写入 `bitrateKbps=320` 及完整元数据；播放页下载按钮变为已下载图标，再次点击只弹“已下载，可在音乐库的下载页管理”提示，不弹空弹窗。
+- 已下载歌曲播放与在线适配：下载页显示新下载歌曲的在线封面与“Fozik佛子克 · 你的不经意”；点击后正常播放，播放页使用封面主色，歌词页加载中文同步歌词。
+- 已下载删除：点击下载页行尾删除按钮弹出二次确认；确认后列表移除该歌曲并提示“已删除《你的不经意》的下载”，同时核对 MediaStore 行已消失、`shared_music_downloads_v1` 索引与元数据均移除。
+- 本地歌曲在线适配：本地页 6 首带标签歌曲（Amore / Anytime Anywhere / Be The Hero / Cagayake!GIRLS / Hello / LUCKY）自动匹配并加载在线封面与色板，匹配缓存写入 `expressive_local_matches_v1`；播放本地 `Amore` 时封面、主题色与完整双语同步歌词正常加载。
+- 旧下载回填：设备原有 2 首仅存 key→URI 的旧下载在修复前显示“未知艺人”与占位图标；补上 `songDetail(id)` 回填并持久化后，重新进入下载页显示正确歌名/歌手/专辑与在线封面（悬溺 · 葛东琪 · 第二街区；昔涟 · 张韶涵 / HOYO-MiX），播放页封面、色板与歌词均正常。
+- 收尾：测试下载的《你的不经意》已通过删除功能清理；设备原有 2 首旧下载保留。补丁后重新执行 `:expressive-ui:testDebugUnitTest`（65 项）、`:androidApp:testExpressiveDebugUnitTest`（203 项）、`:androidApp:assembleExpressiveRelease` 与 Expressive 源集 ktlint 均通过。
+
+## 11. 切歌随机形状与长按时间气泡修复（2026-12-24）
+
+### 11.1 上一首/下一首切歌随机 MaterialShapes 形变
+- 复用与抽离：新增 `rememberMorphingSkipPair(trackKey, reduceMotion)`，首次从 `ExpressiveShapes.skipPair()` 随机取一对，切歌（`trackKey` 变化）时用 `skipPair(exclude = 当前对)` 重新抽取并避开上一对，再交给 `rememberMorphingShape` 驱动形变；减少动态模式直接切换而不播形变。
+- 官方动效：`rememberMorphingShape` 移除原先硬编码的 `spring(0.64f, 240f)`，改用主题提供的 `MaterialTheme.motionScheme.defaultSpatialSpec<Float>()` 官方空间弹簧（主题已按减少动态在 `MotionScheme.expressive()` / `standard()` 间切换）；形变继续走 AndroidX 官方 `Morph`，与知识库所述“MaterialShapes 任意两两可 morph、默认使用 expressive motion scheme、自定义动画使用 `spring(dampingRatio, stiffness)`”一致。
+- 接入范围：底部迷你播放器 `MiniPlayerBar`、歌词页共用组件 `LyricsTransportControls`（普通歌词页与沉浸式 AMLL 歌词页共用，改一处即同步生效）、播放页巨大 `PlayerStage` 均统一走该 helper。
+- 歌词页切歌保持：`lyricsOpen` 不再以 `track.key` 作为 `remember` key；切歌时歌词页保持打开并原地刷新曲目、歌词与播放状态，上一首/下一首可直接连续使用并观察形状形变；歌词加载仍按新曲目 `key` 重载。
+
+### 11.2 长按时间气泡分段渲染修复
+- 根因：`ScrubTimeBubble` 在 80dp 迷你栏 / 72dp 播放页胶囊内用 `wrapContentHeight(unbounded = true)` 溢出绘制，但自身布局高度和 `AnimatedVisibility` 动画层仍被父约束压成 80dp/72dp；进入动画的缩放/淡入图层按该边界裁剪，导致气泡先只显示一部分，动画结束图层移除后底部才补齐。
+- 修复：`ScrubTimeBubble` 改用 `requiredSize(size)` 锁定 112dp 正方形；迷你播放器与播放页 `SeekCapsule` 的 `AnimatedVisibility` 增加 `wrapContentHeight(unbounded = true, align = Alignment.Top)`，让动画图层本身也按完整 112dp 测量并顶部对齐，外层容器仍保持原 80dp/72dp 高度、气泡继续向上浮出。
+- 回归测试：`ScrubTimeBubble` 增加 `testTag("scrub-time-bubble")`；`ExpressiveAppRobolectricTest` 在迷你播放器与播放页胶囊长按分支断言气泡语义节点宽高均为 112dp，并补充普通/沉浸式歌词页上一首、下一首点击切歌测试。
+
+### 11.3 本轮验证
+- 自动化：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（65 项，0 失败）、`:androidApp:testExpressiveDebugUnitTest`（203 项，0 失败）、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease` 全部通过。
+- 真机实测（Redmi 23013RK75C / Android 17 / 1440×3200）：覆盖安装 `:androidApp:assembleExpressiveDebug` 后，迷你播放器连续切歌时上一首/下一首形状逐首随机变化且避开上一对（`animator_duration_scale=10` 慢放可见中间形变帧，随后已恢复 `null`）；普通歌词页与沉浸式歌词页分别连续点下一首、上一首，歌词页保持打开并刷新新曲歌词，两个按钮同步随机 Morph；播放页胶囊长按与迷你播放器长按气泡（慢放抓帧）从进入动画开始即完整显示整朵 MaterialShape，无底部缺失或二次补齐，松手后气泡正常收起。
+
+## 12. 脚本导入/自检收口与 Expressive 性能场景采集（2026-12-24）
+
+### 12.1 Expressive 音源脚本导入与管理
+- 新增 `ScriptsPort`（并入 `MusicPorts`）由 `LegacyMusicAdapter` 适配：脚本列表通过 `snapshotFlow { state.scripts }` 实时同步；内置目录取固定提交 `PdoneCatalogCommit` 前 7 位；链接导入复用桥接层 `importScriptFromUrl`（仅 HTTPS、校验钉死 SHA-256，raw GitHub 失败时走 gh-proxy.org）。
+- 新增 `ScriptsScreen`（路由 `AppRoute.Scripts`）：已导入脚本支持启用/停用与删除确认；本地 `.js` 文件通过宿主 `openScriptPicker()` 选择，`ExpressiveActivity` 读取内容后用系统 `Toast` 反馈结果；支持 HTTPS 链接导入；内置音源逐项导入/更新/卸载。
+- 入口：`设置 → 脚本与诊断 → 音源脚本 / 自检与修复`，以及 `我的 → 音源脚本 / 诊断与修复`；自检页继续覆盖运行环境、网络、播放内核、Node 运行时、音源脚本、缓存存储与权限。
+- 自检联动修复：此前启用脚本后只清解析缓存，未把启用脚本写入 `node_sources`，自检会报“1 个脚本文件缺失，可在「自检与修复」里修复”。现 `MusicBridgeImpl` 在脚本变化回调与启动 IO 阶段调用 `SourceScriptWriter.rewrite(config.scripts)` 轻量同步启用脚本；真机导入内置 HelloWorld 并启用后自检由 `20 项正常 · 2 项提醒 · 1 项异常` 变为 `21 项正常 · 2 项提醒 · 0 项异常`。
+- 真机实测（Redmi 23013RK75C / Android 17）：文件选择器可拉起；内置 HelloWorld 通过钉死提交链接导入成功（v260925，默认停用）；启用/停用、删除确认、Toast 与列表实时刷新均正常；测试后已删除测试脚本与设备上的临时示例文件。
+
+### 12.2 性能场景脚本化采集
+- 新增 `scripts/measure-expressive-scenarios.sh`：`bash scripts/measure-expressive-scenarios.sh SERIAL OUTDIR [ROUNDS] [SCENARIO]`，`SCENARIO=playlist|player|all`，默认 3 轮。每轮 `force-stop` 冷启动 `com.asmusic.app.expressive`，用 `uiautomator` 语义节点定位入口与按钮，不依赖固定分辨率；Git Bash 下自动关闭 MSYS 路径转换。
+  - `playlist`：`今天 → 每日精选 → 查看歌单`，分别采集详情打开 `playlist-open` 与 6 次上下滑动长列表 `playlist-scroll`。
+  - `player`：迷你播放条上滑展开 `player-expand`、播放页顶栏下滑收起 `player-collapse`。
+  - 每场景每轮重置并采集 `dumpsys gfxinfo`（frames / Janky / P50 / P90 / P95 / P99）与 `dumpsys meminfo`（TOTAL PSS），输出 `summary.tsv`、`meta.txt`、原始文本与截图。
+- 真机数据（Redmi 23013RK75C，Android 17 / API 37，1440×3200，`animator_duration_scale=null`，3 轮；产物 `artifacts/expressive-perf-20261224/`）：
+
+| 场景 | frames（3 轮） | Janky frames（3 轮） | P50 / P90 / P95 / P99（ms） | 结束 TOTAL PSS（KB） |
+|---|---|---|---|---|
+| 歌单打开 `playlist-open` | 86 / 96 / 92 | 1 / 1 / 1（约 1.1%） | 8 / 46 / 150 / 250（中位） | 215,044（190,055–226,784） |
+| 歌单长列表滚动 `playlist-scroll` | 474 / 554 / 550 | 25 / 15 / 23（2.7%–5.3%） | P50 11–17；P90 53–57；P95 61–69；P99 85–109 | 211,331–231,590 |
+| 播放器展开 `player-expand` | 14 / 12 / 12 | 5 / 5 / 5（35.7%–41.7%） | P50 48–89；P90/P95/P99 均为 200 | 196,232–233,513 |
+| 播放器收起 `player-collapse` | 108 / 102 / 108 | 1 / 4 / 1（0.9%–3.9%） | P50 16–18；P90 46–48；P95 48–53；P99 57–81 | 280,778–289,163 |
+
+- 结论：播放器收起已较平滑；歌单长列表滚动有 2.7%–5.3% Janky、P90 53–57ms，播放器首次展开只有 12–14 帧且含 5 帧 200ms（首次组合成/绘制重帧），作为后续专项优化的优先输入；本轮仅完成采集与留档，未顺带改渲染逻辑。
+
+### 12.3 本轮验证
+- 自动化：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（68 项，0 失败）、`:androidApp:testExpressiveDebugUnitTest`（203 项，0 失败）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease` 全部通过。
+- 工作区保护：`MusicBridgeImpl.kt` 维持既有混合换行，`git diff --numstat` 为 `33 / 7`；`artifacts/` 按仓库 `.gitignore` 不入库，本轮性能采集原始产物保留在 `artifacts/expressive-perf-20261224/`（`summary.tsv`、`meta.txt`、三轮 gfx/mem 原文、场景截图与启动日志）。
+
+## 13. 播放页首次展开重帧定位与静态形状缓存（2026-12-24）
+
+### 13.1 根因定位
+- 复核确认不是采集方式导致：去掉 `uiautomator` 轮询、以及关闭动画后，Debug 包仍稳定复现首帧 `draw` 约 180ms 与 3–5 帧 200ms。
+- `simpleperf` DWARF 采样显示 Debug 主线程热点为 Compose 首帧重组/绘制解释执行，以及设备已启用的 SCENE 无障碍服务触发的 `AndroidComposeViewAccessibilityDelegateCompat.semanticsChangeChecker` 语义树遍历；临时停用该无障碍服务后 Debug 仍余 3 帧 200ms，说明 Debug 解释器是主因。
+- 改用 R8 优化后的 Release 包（`:androidApp:assembleExpressiveRelease` 产物用调试证书临时签名，不改仓库签名配置）同场景实测：展开 56–60 帧、仅 1 帧 Janky（约 1.7%）、P50 16ms、P90 26ms、P95 31–32ms、P99 36ms。结论：原 12.2 中 200ms/12–14 帧的展开数据是 Debug 包失真，Release 用户路径的首次展开已基本流畅；优化目标改为消除静态 Shape 每帧重建路径的确定性开销，而不是针对 Debug 解释器做布局重排。
+
+### 13.2 改动
+- `MorphShape.createOutline` 增加按尺寸缓存的 outline：同一尺寸下复用已变换的 `Path`，避免每帧重新 `Morph.toPath` 并分配 `Path`/`Matrix`。
+- `rememberMorphingShape` 在 `to.value == target && progress >= 1f` 的静止态直接返回 `MaterialShapes.toShape` 缓存的静态 `Shape`，不再构造空闲的 `Morph`；切歌时仍由 `Morph` + 弹性动画完成过渡，小播放条、普通/沉浸歌词页与播放页的随机跳过按钮行为不变。
+
+### 13.3 真机复测与验证
+- Release 对比（Redmi 23013RK75C，Android 17，`scripts/measure-expressive-scenarios.sh ... 3 player`，原始汇总在 `artifacts/expressive-perf-20261224-release/`）：
+
+| 场景 | 指标 | 改动前（3 轮） | 改动后（3 轮） |
+|---|---|---|---|
+| 播放器展开 `player-expand` | frames | 56 / 58 / 60 | 60 / 62 / 60 |
+|  | Janky frames | 1 / 1 / 1（约 1.7%） | 1 / 1 / 1（约 1.6–1.7%） |
+|  | P50 / P90 / P95 / P99（ms） | 16 / 26 / 31–32 / 36 | 17 / 22–31（中位 24）/ 29–32 / 34–38 |
+| 播放器收起 `player-collapse` | frames / Janky | 150 / 152 / 150；1 / 1 / 1 | 150 / 152 / 148；1 / 1 / 1 |
+|  | P50 / P90 / P95 / P99（ms） | 13–16 / 18–19 / 20–21 / 28–31 | 13–16 / 17–20 / 18–21 / 30–31 |
+
+- 结论：静态形状路径复用后展开 P90 中位数由 26ms 降至 24ms（单轮仍有 31ms 波动），Janky 均维持 1 帧，收起基本持平；改进幅度有限，符合单批次小优化预期。Debug 包改动后复测仍为 12 帧、5–6 帧 Janky，仅用于确认功能无回归，不作为性能指标。
+- 自动化：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`、`:androidApp:testExpressiveDebugUnitTest`、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease` 通过。
+- 真机冒烟：主页迷你播放器、播放页展开、连续两次「下一首」均正常，截图中封面与左右跳过按钮形状逐首变化、无透明或错位；测试后已将设备恢复为 Debug 包并清理临时采样文件。
+
+## 14. Release 歌单场景复测与主线程 I/O 收敛（2026-12-24）
+
+### 14.1 Release 歌单打开与长列表滚动复测
+- 用第 13 节同款临时签名 Release 包执行 `bash scripts/measure-expressive-scenarios.sh e91fb0f OUT 3 playlist`，与 12.2 的 Debug 三轮数据对照（原始汇总在 `artifacts/expressive-perf-20261224-release/release-playlist-summary.tsv`）：
+
+| 场景 | 指标 | Debug（12.2，3 轮） | Release（3 轮） |
+|---|---|---|---|
+| 歌单打开 `playlist-open` | frames | 86 / 96 / 92 | 54 / 54 / 54 |
+|  | Janky frames | 1 / 1 / 1 | 2 / 1 / 2（1.85%–3.70%） |
+|  | P50 / P90 / P95 / P99（ms） | 8 / 46 / 150 / 250（中位） | 9 / 24–34 / 36–38 / 40–46 |
+| 歌单长列表滚动 `playlist-scroll` | frames | 474 / 554 / 550 | 1030 / 1124 / 1022 |
+|  | Janky frames | 15–25（2.7%–5.3%） | 1 / 1 / 1（0.09%–0.10%） |
+|  | P50 / P90 / P95 / P99（ms） | P50 11–17；P90 53–57；P95 61–69；P99 85–109 | P50 9–10；P90 11–18；P95 11–18；P99 13–18 |
+|  | 结束 TOTAL PSS（KB） | 211,331–231,590 | 154,633–165,120 |
+
+- 结论：歌单长列表滚动在 Release 下三轮均仅 1 帧 Janky、P90 11–18ms，确认 12.2 的 P90 53–57ms/2.7%–5.3% 同样是 Debug 失真，不需要按 Debug 数据做列表专项优化；歌单打开仍有 1–2 帧 Janky（约 2%–4%，P90 24–34ms），属于可继续观察的轻微首开开销。
+
+### 14.2 封面解码与歌词解析移出主线程
+- `ImageRepository.loadImage` 整体切到 `withContext(Dispatchers.IO)`：缓存读取、远程拉取后的图片解码（`RemoteImageDecoder.decode`）与回写缓存都不再占用主线程。
+- `LegacyMusicAdapter` 的 `artworkPort.image/palette` 与 `lyricsPort.lyrics` 切到 `withContext(Dispatchers.IO)`：本地歌曲在线匹配、歌词请求与 `LyricRepository` 的 JSON 解析、行映射均在 IO 线程完成，协程取消仍按原样向上抛出。
+- Release 播放页复测（3 轮 `player`，`artifacts/expressive-perf-20261224-release/after-io-player-summary.tsv`）：展开 60 / 58 / 56 帧、Janky 1 / 1 / 1、P50 16–17ms、P90 25–30ms、P95 28–30ms、P99 38ms；收起 148–150 帧、1 帧 Janky、P90 18–19ms。与 13.3 相比剩余单帧 Janky 未消失，说明它不是封面解码或歌词解析阻塞主线程造成的。
+- 当前 Release 包追加一轮 `playlist` 回归（`after-io-playlist-summary.tsv`）：歌单打开 52 帧、2 帧 Janky、P90 21ms；长列表滚动 1046 帧、1 帧 Janky、P90 11ms，列表封面加载无回归。
+- 后续若继续压低展开剩余 1 帧，可优先验证：`PlayerScreen` 的 `rememberLoad("player-lyrics", track.key)` 在展开动画开始时即启动并可能在动画期间回写状态触发重组；可改为展开完成后或打开歌词页时再加载，再以 Release 实测对比。
+
+### 14.3 本轮验证
+- 自动化：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`、`:androidApp:testExpressiveDebugUnitTest`、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease` 全部通过。
+- 真机冒烟：Release 包下播放页展开封面正常、歌单页封面与滚动正常，logcat 无崩溃；测试完成后已恢复安装 Debug 包并保留应用数据，无障碍服务与 `animator_duration_scale=null` 状态未改变。
+- 注：`ktlintMainSourceSetCheck` 仍会报告主源码集中既有的 `MusicPlayer.kt` / `LegacyAudioAnalyzer.kt` 样式问题，与本轮改动文件无关，本轮未一并修改。
+
+## 15. P0-1 用户音源脚本终极隔离：QuickJS 沙箱替代 Node `vm`（2026-12-24）
+
+### 15.1 方案与边界
+- 只落地 P0-1 一项：用户导入的 LX 音源脚本从 Node `vm` / `worker_threads` 迁移到应用内 QuickJS 独立运行时；不引入 `isolatedProcess`。原因：Node 还承载内置可信的 QQ / 酷狗上游（需要网络、私有文件与本地代理），而 `isolatedProcess` 无权限读取应用私有文件，无法继续承载这些上游。
+- 依赖：`io.github.dokar3:quickjs-kt-android:1.1.4`；JVM 单测通过 `UnitTestRuntimeClasspath` 替换为 `quickjs-kt-jvm:1.1.4`，使沙箱用例可在本地 JVM 运行。
+- 保留既有 LX 协议、simple `sourceInfo()/resolve()` 协议、`StreamResolver` 的 `/resolve`→探测→官方回退链路、以及“仅 HTTPS / 阻断内网 / 响应限长”的取流策略；未放宽全局明文 HTTP 策略。
+
+### 15.2 QuickJS 沙箱实现
+- 新增 `QuickJsSourceResolver`：每次源解析创建独立 `QuickJs` 实例，内存上限 64MB、最大栈 1MB、单次总预算 4.2s、JS 求值超时 4s、宿主 fetch 超时 4s（均支持测试注入 `QuickJsSandboxConfig`）；`evaluate()` 采用顶层 `await __asmusicRunSource(...)` 等待异步结果，超时/内存炸弹/语法错误均归一化为单个脚本的失败结果而非崩溃。
+- 隔离面：不注入 `process` / `fs` / `child_process` / 环境变量；`require` 仅放行 `crypto` / `buffer` / `url`（含 `node:` 前缀），其余模块直接报错；动态 `import` 无 ModuleLoader。宿主仅绑定 `__asmusicLog`（限流 + `SecretRedactor` 脱敏）、`__asmusicCrypto`（digest/hmac/random/uuid）、`__asmusicResolveUrl`、`__asmusicDelay/CancelDelay`、`__asmusicFetch/AbortFetch`。
+- 兼容层（`quickjs_source_bootstrap.js`）：提供 `lx.EVENT_NAMES/on/send/request/utils/env/version/currentScriptInfo/handler`、`fetch`/`Request`/`Response`/`Headers`、`AbortController`、`URL`/`URLSearchParams`、`TextEncoder`/`TextDecoder`、`Buffer`、`btoa`/`atob`/`unescape`、定时器、`crypto` webcrypto 子集、安全 `require` 与有界 `console`（20 行/秒、200 行、64KB、512 字符/行）；`global`/`self` 指向 `globalThis`。runner 复刻原 Node 的 simple resolve 与 LX `musicUrl` 流程，`finally` 清理残留定时器与未完成 fetch，避免脚本残留异步任务阻塞结果。
+- 宿主网络出口 `SecureSourceFetch` + `SourceFetchPolicy`：仅 HTTPS；逐跳重定向最多 5 次，跨源剥离 `authorization`/`cookie`，301/302 POST 与 303 转 GET；响应超过 4MB 拒绝；总超时；`SafeDns` 校验 DNS 全部解析结果为公网地址以防 DNS rebinding；IPv4 私网/保留/组播与 IPv6（回环、ULA、链路本地、组播、IPv4 映射/兼容、NAT64、文档地址）做字节级拦截；请求体上限 2MB、头数量上限 64、URL 上限 8192。
+- 接入：`NodeSourceResolver.resolve` 改为直接委托 `QuickJsSourceResolver.resolve`，保留 `NodeScriptResult` 与 `MusicBridgeImpl` 调用签名（未触碰 `MusicBridgeImpl.kt` 既有混合换行）；自检页“音源脚本”项追加最近一次 QuickJS 解析摘要（不含 URL / 脚本内容），`ScriptsScreen` 说明文案同步改为 QuickJS 隔离沙箱。
+
+### 15.3 Node 侧下线用户脚本执行
+- `androidApp/src/main/assets/node_source_server.js` 重写为仅内置上游宿主：只保留鉴权、`GET /health`、QQ（32124）与酷狗（32125→126 内部代理）上游启动，移除 `vm`、`worker_threads`、`sourceFetch`、`loadSource`、`resolveSourceLocal`、`resolveInWorker` 与 `POST /resolve`；`/resolve` 现返回 404。
+- `NodeProcess` 继续保留 `node_sources` 同步与自检文件存在性检查（兼容既有 `SourceScriptWriter` / 自检标签），但 Node 进程不再读取该目录；`ScriptEngine`、`StreamResolver`、`OfficialStreamPolicy` 中过时的 Node 解析注释同步更新。
+
+### 15.4 自动化验证
+- 新增 `QuickJsSourceSandboxTest`（7 项：bare simple resolve、LX `request/send` + web/crypto API、清理残留定时器、内存炸弹恢复、脚本语法错误、无限循环超时中断、禁访问 `process`/文件/受限 `file:`/`http:` fetch）与 `SourceFetchPolicyTest`（4 项：地址策略、URL/方法/头校验、IPv6 映射写法、DNS/重定向边界等），`./gradlew.bat :androidApp:testExpressiveDebugUnitTest --tests "com.kyant.backdrop.catalog.SourceFetchPolicyTest" --tests "com.kyant.backdrop.catalog.QuickJsSourceSandboxTest"` 11 项全通过。
+- 另用真机导入过的 LX 音源样本脚本（约 21KB）在 JVM QuickJS + 假 fetcher 下验证：成功解析并返回 `https://cdn.example.com/sample.mp3`（16ms，无异常）。
+- `:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease` 与 `:androidApp:testExpressiveDebugUnitTest`（214 项，0 失败）全量通过，Debug/Release APK 均包含 `lib/arm64-v8a/libquickjs.so`；`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary` 通过；未运行全局 `ktlintFormat`。
+
+### 15.5 真机实测（Redmi 23013RK75C / Android 17 / API 37 / 1440×3200）
+- 安装 `:androidApp:assembleExpressiveDebug`（保留应用数据），冷启动无崩溃；Node 进程更新为新资产（`files/node_source_server.js` 5785B）。
+- 用 adb forward + Node 进程 token 验证新服务：`GET /health` 返回 `{"ok":true,"tx":"ready","kg":"ready"}`；`POST /resolve`（带合法 token、传入任意 source）返回 404；确认用户脚本不再进入 Node 执行。
+- 自检与真实脚本：在“音源脚本”导入内置 `ChangQing v1.3.0`（长青SVIP音源）并启用，播放每日精选曲目 `PERFECT` 正常出声；重新执行完整自检显示 `21 项正常 · 2 项提醒 · 0 项异常`，其中“音源脚本”项为 `1 个已启用 · 长青SVIP音源 · QuickJS 已返回地址 · 1ms`，证明 QuickJS 在 Android 真机上实际执行脚本并返回播放地址。
+- 说明：该机 ROM 的 `logcat` 主缓冲区无应用日志（`logd` main buffer 0 B readable），因此真机验证以自检摘要、MediaSession 播放状态与实际出声/界面结果为准；测试后已通过脚本管理删除测试脚本并清理同步文件，保留设备原有脚本目录与 Debug 包（`animator_duration_scale=null`、无障碍服务未改动）。

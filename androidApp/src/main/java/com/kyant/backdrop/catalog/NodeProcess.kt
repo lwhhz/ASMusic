@@ -10,7 +10,12 @@ import java.io.File
 import java.io.InputStream
 import java.security.SecureRandom
 
-/** Child Node process; owned by NodeRuntime. */
+/**
+ * Child Node process; owned by NodeRuntime.
+ *
+ * P0-1 起只承载内置可信的 QQ / 酷狗上游与 `/health`；用户音源脚本改由
+ * QuickJS 隔离运行时执行，不再进入该进程。
+ */
 internal object NodeProcess {
     private const val PORT = 32123
     private const val ASSET = "node_source_server.js"

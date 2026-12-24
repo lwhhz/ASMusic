@@ -35,14 +35,12 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,6 +75,7 @@ import com.asmusic.expressive.ui.components.LoadingBlock
 import com.asmusic.expressive.ui.components.ShapedIconButton
 import com.asmusic.expressive.ui.design.LocalReduceMotion
 import com.asmusic.expressive.ui.design.LyricsIndex
+import com.asmusic.expressive.ui.design.rememberMorphingSkipPair
 import com.asmusic.expressive.ui.port.LyricLineUi
 import com.asmusic.expressive.ui.port.LyricsUi
 import com.asmusic.expressive.ui.port.TrackUi
@@ -329,6 +328,7 @@ private fun NormalLyricsLayout(
                 )
             }
             LyricsTransportControls(
+                trackKey = track.key,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 fraction = fraction,
@@ -430,6 +430,7 @@ private fun ImmersiveLyricsLayout(
                     .padding(top = 26.dp, bottom = 8.dp),
         ) {
             LyricsTransportControls(
+                trackKey = track.key,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 fraction = fraction,
@@ -714,6 +715,7 @@ private fun LyricsBody(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LyricsTransportControls(
+    trackKey: String,
     positionMs: Long,
     durationMs: Long,
     fraction: Float,
@@ -725,6 +727,8 @@ private fun LyricsTransportControls(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val reduceMotion = LocalReduceMotion.current
+    val (previousSkipShape, nextSkipShape) = rememberMorphingSkipPair(trackKey, reduceMotion)
     val timeColor = if (monochrome) Color.White.copy(alpha = 0.76f) else MaterialTheme.colorScheme.onSurfaceVariant
     val progressColor = if (monochrome) Color.White else MaterialTheme.colorScheme.primary
     val trackColor = if (monochrome) Color.White.copy(alpha = 0.26f) else MaterialTheme.colorScheme.surfaceContainerHighest
@@ -761,7 +765,7 @@ private fun LyricsTransportControls(
                 contentDescription = "上一首",
                 onClick = onPrevious,
                 modifier = Modifier.size(52.dp),
-                shape = MaterialShapes.Cookie4Sided.toShape(),
+                shape = previousSkipShape,
                 containerColor = buttonContainer,
                 contentColor = buttonContent,
                 iconSize = 28.dp,
@@ -778,7 +782,7 @@ private fun LyricsTransportControls(
                 contentDescription = "下一首",
                 onClick = onNext,
                 modifier = Modifier.size(52.dp),
-                shape = MaterialShapes.Cookie6Sided.toShape(),
+                shape = nextSkipShape,
                 containerColor = buttonContainer,
                 contentColor = buttonContent,
                 iconSize = 28.dp,

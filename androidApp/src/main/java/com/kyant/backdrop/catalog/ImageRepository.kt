@@ -57,13 +57,14 @@ internal class ImageRepository(
     private suspend fun loadImage(
         url: String,
         maxEdge: Int,
-    ): ImageBitmap? {
-        // maxEdge 必须透传：否则列表行请求 128/256 px 也会走 512 的默认档，
-        // 内存里全是同一张图的大尺寸副本。
-        readCache(url, maxEdge)?.let { return it }
-        val bitmap = fetchRemote(url, diskEdge) ?: return null
-        return writeCache(url, bitmap)
-    }
+    ): ImageBitmap? =
+        withContext(Dispatchers.IO) {
+            // maxEdge 必须透传：否则列表行请求 128/256 px 也会走 512 的默认档，
+            // 内存里全是同一张图的大尺寸副本。
+            readCache(url, maxEdge)?.let { return@withContext it }
+            val bitmap = fetchRemote(url, diskEdge) ?: return@withContext null
+            writeCache(url, bitmap)
+        }
 
     suspend fun coverPalette(url: String): List<Int>? =
         withContext(Dispatchers.IO) {

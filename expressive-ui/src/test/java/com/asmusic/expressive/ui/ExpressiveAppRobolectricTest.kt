@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.asmusic.expressive.ui.port.ArtworkPort
 import com.asmusic.expressive.ui.port.CatalogPort
 import com.asmusic.expressive.ui.port.CoverColorModeUi
@@ -78,6 +81,13 @@ class ExpressiveAppRobolectricTest {
             rule.mainClock.advanceTimeBy(64)
             rule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun assertBubbleKeepsFullSize(host: String) {
+        val expected = with(rule.density) { 112.dp.roundToPx() }
+        val bubble = rule.onNodeWithTag("scrub-time-bubble", useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals("$host bubble width should stay 112dp", expected, bubble.size.width)
+        assertEquals("$host bubble height should stay 112dp", expected, bubble.size.height)
     }
 
     @Test
@@ -232,6 +242,98 @@ class ExpressiveAppRobolectricTest {
             seed.preferences.value.searchHistory
                 .first(),
         )
+    }
+
+    @Test
+    fun scriptsImportEnableAndDelete() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+
+        rule.onNodeWithText("我的").performClick()
+        waitForText("音源脚本")
+        scrollAndClick("音源脚本")
+        waitForText("还没有音源脚本。可以从文件、HTTPS 链接或下方内置音源导入。")
+
+        scrollAndClick("选择 .js 文件")
+        rule.runOnIdle { assertEquals(1, seed.scriptPickerOpened) }
+
+        rule.mainClock.autoAdvance = true
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasTestTag("script-url-input"))
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("script-url-input").performTextInput("https://example.com/test.js")
+        rule.onNodeWithText("导入链接").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("Test")
+        waitForText("1.0.0 · 已停用")
+        rule.runOnIdle {
+            val script = seed.scripts.value.single()
+            assertEquals(1, seed.scripts.value.size)
+            assertFalse(script.enabled)
+        }
+
+        rule.mainClock.autoAdvance = true
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("启用"))
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("启用").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("1.0.0 · 已启用")
+        rule.runOnIdle {
+            val script = seed.scripts.value.single()
+            assertTrue(script.enabled)
+        }
+
+        rule.mainClock.autoAdvance = true
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("删除"))
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("删除").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("删除音源脚本？")
+        rule.onAllNodesWithText("删除").onLast().performClick()
+        waitForText("还没有音源脚本。可以从文件、HTTPS 链接或下方内置音源导入。")
+        rule.runOnIdle { assertTrue(seed.scripts.value.isEmpty()) }
+    }
+
+    @Test
+    fun scriptsCatalogImportAndUninstall() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+
+        rule.onNodeWithText("我的").performClick()
+        waitForText("音源脚本")
+        scrollAndClick("音源脚本")
+        waitForText("还没有音源脚本。可以从文件、HTTPS 链接或下方内置音源导入。")
+
+        rule.mainClock.autoAdvance = true
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("DemoSource"))
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("导入").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("已安装 v1.0.0 · 已停用")
+        rule.runOnIdle {
+            val script = seed.scripts.value.single()
+            assertEquals("demo-source", script.catalogId)
+            assertFalse(script.enabled)
+        }
+
+        rule.onNodeWithText("卸载").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("未安装")
+        rule.runOnIdle { assertTrue(seed.scripts.value.isEmpty()) }
+    }
+
+    @Test
+    fun settingsShowsScriptsAndSelfCheckEntries() {
+        mount(fakePorts())
+        waitForText("每日精选")
+
+        rule.onNodeWithText("我的").performClick()
+        waitForText("音源脚本")
+        scrollAndClick("设置")
+        waitForText("设置")
+
+        rule.mainClock.autoAdvance = true
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("自检与修复"))
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("自检与修复").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("诊断与修复")
+        waitForText("播放内核")
     }
 
     @Test
@@ -561,6 +663,21 @@ class ExpressiveAppRobolectricTest {
         waitForText("沉浸")
         rule.onNodeWithContentDescription("退出歌词页面").assertExists()
         rule.onNodeWithContentDescription("播放进度").assertExists()
+        val lyricsFirstKey =
+            seed.session.value.current
+                ?.key
+        rule.onAllNodesWithContentDescription("下一首").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.session.value.current
+                ?.key != lyricsFirstKey
+        }
+        rule.onAllNodesWithContentDescription("上一首").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.session.value.current
+                ?.key == lyricsFirstKey
+        }
 
         rule.onNodeWithText("沉浸").performClick()
         rule.waitUntil(timeoutMillis = 10_000) {
@@ -571,6 +688,18 @@ class ExpressiveAppRobolectricTest {
         rule.onNodeWithContentDescription("播放进度").assertExists()
         rule.onNodeWithContentDescription("上一首").assertExists()
         rule.onNodeWithContentDescription("下一首").assertExists()
+        rule.onAllNodesWithContentDescription("下一首").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.session.value.current
+                ?.key != lyricsFirstKey
+        }
+        rule.onAllNodesWithContentDescription("上一首").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.session.value.current
+                ?.key == lyricsFirstKey
+        }
 
         rule.onNodeWithContentDescription("退出歌词页面").performClick()
         rule.waitUntil(timeoutMillis = 10_000) {
@@ -602,6 +731,7 @@ class ExpressiveAppRobolectricTest {
 
         // Layer three (title/artist/lyrics/controls) is cleared while the scrub bubble floats outside.
         waitForText("总长 3:34")
+        assertBubbleKeepsFullSize("mini player")
         assertEquals(
             "long press must keep the dock at its normal height",
             normalBarHeight,
@@ -643,6 +773,7 @@ class ExpressiveAppRobolectricTest {
         capsule.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(700)
         waitForText("总长 3:34")
+        assertBubbleKeepsFullSize("player capsule")
         assertTrue(rule.onAllNodesWithText("夜航信号").fetchSemanticsNodes().isNotEmpty())
 
         capsule.performTouchInput { moveTo(Offset(width * 0.8f, height / 2f)) }
@@ -703,5 +834,50 @@ class ExpressiveAppRobolectricTest {
             4f,
         )
         assertTrue("expected visible spacing above the stage, got $gapAbove", gapAbove > 24f)
+    }
+
+    @Test
+    fun playerDownloadOpensQualitySheetAndQueuesPickedQuality() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onNodeWithContentDescription("迷你播放器").performClick()
+        waitForText("正在播放")
+
+        rule.onNodeWithContentDescription("下载歌曲").performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("选择下载音质")
+        waitForText("无损")
+        waitForText("开始下载")
+        rule.onNodeWithText("无损").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("开始下载").performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle {
+            assertEquals(listOf(listOf("demo:1") to "lossless"), seed.downloadRequests)
+        }
+    }
+
+    @Test
+    fun libraryDownloadedTabDeletesSongAfterConfirmation() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("音乐库").performClick()
+        waitForText("收藏、最近与这台设备上的声音")
+        rule.onNodeWithText("下载").performClick()
+        waitForText("慢速环线")
+        waitForDescription("删除下载：夜航信号")
+
+        rule.onNodeWithContentDescription("删除下载：夜航信号").performClick()
+        waitForText("删除已下载歌曲？")
+        rule.onNodeWithText("删除").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithContentDescription("删除下载：夜航信号").fetchSemanticsNodes().isEmpty()
+        }
+        rule.runOnIdle {
+            assertTrue(seed.removedDownloadedKeys.contains("demo:1"))
+            assertTrue(rule.onAllNodesWithContentDescription("删除下载：慢速环线").fetchSemanticsNodes().isNotEmpty())
+        }
     }
 }

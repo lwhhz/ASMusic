@@ -18,6 +18,7 @@ import com.asmusic.expressive.ui.port.CommentUi
 import com.asmusic.expressive.ui.port.CommentsPort
 import com.asmusic.expressive.ui.port.CoverColorModeUi
 import com.asmusic.expressive.ui.port.DetailUi
+import com.asmusic.expressive.ui.port.DownloadQualityUi
 import com.asmusic.expressive.ui.port.LibraryPort
 import com.asmusic.expressive.ui.port.LyricsPort
 import com.asmusic.expressive.ui.port.LyricsUi
@@ -34,6 +35,9 @@ import com.asmusic.expressive.ui.port.ProfileUi
 import com.asmusic.expressive.ui.port.QrPollUi
 import com.asmusic.expressive.ui.port.QrStartUi
 import com.asmusic.expressive.ui.port.QrStateUi
+import com.asmusic.expressive.ui.port.ScriptSourceUi
+import com.asmusic.expressive.ui.port.ScriptUi
+import com.asmusic.expressive.ui.port.ScriptsPort
 import com.asmusic.expressive.ui.port.SearchUiResult
 import com.asmusic.expressive.ui.port.SelfCheckRowUi
 import com.asmusic.expressive.ui.port.SettingsPort
@@ -43,6 +47,7 @@ import com.asmusic.expressive.ui.port.ThemeModeUi
 import com.asmusic.expressive.ui.port.TodayUi
 import com.asmusic.expressive.ui.port.TrackUi
 import com.asmusic.expressive.ui.port.UiPreferences
+import com.asmusic.expressive.ui.port.defaultDownloadQualities
 import com.kyant.backdrop.catalog.MusicRuntime
 import com.kyant.backdrop.catalog.appstore.music.AlbumBrief
 import com.kyant.backdrop.catalog.appstore.music.ArtistBrief
@@ -59,6 +64,8 @@ import com.kyant.backdrop.catalog.appstore.music.MusicLoadErrorKind
 import com.kyant.backdrop.catalog.appstore.music.MusicLoadResult
 import com.kyant.backdrop.catalog.appstore.music.MusicPlatform
 import com.kyant.backdrop.catalog.appstore.music.MusicState
+import com.kyant.backdrop.catalog.appstore.music.PdoneCatalogCommit
+import com.kyant.backdrop.catalog.appstore.music.PdoneScriptSources
 import com.kyant.backdrop.catalog.appstore.music.PlayMode
 import com.kyant.backdrop.catalog.appstore.music.PlayStats
 import com.kyant.backdrop.catalog.appstore.music.Playlist
@@ -66,6 +73,7 @@ import com.kyant.backdrop.catalog.appstore.music.PlaylistKind
 import com.kyant.backdrop.catalog.appstore.music.QrLoginStatus
 import com.kyant.backdrop.catalog.appstore.music.QrPayload
 import com.kyant.backdrop.catalog.appstore.music.QrState
+import com.kyant.backdrop.catalog.appstore.music.ScriptInfo
 import com.kyant.backdrop.catalog.appstore.music.SelfCheckItem
 import com.kyant.backdrop.catalog.appstore.music.SelfCheckLevel
 import com.kyant.backdrop.catalog.appstore.music.Song
@@ -84,6 +92,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
@@ -101,6 +110,28 @@ class LegacyMusicAdapter(
     private val trackCache = ConcurrentHashMap<String, Song>()
     private val expressivePrefs: SharedPreferences =
         appContext.getSharedPreferences("expressive_ui_preferences", Context.MODE_PRIVATE)
+    private val onlineMatchesPrefs: SharedPreferences =
+        appContext.getSharedPreferences("expressive_local_matches_v1", Context.MODE_PRIVATE)
+    private val legacyDownloadDetails = ConcurrentHashMap<Long, Song>()
+
+    /** Matches device-local songs to online entries for their cover and lyrics. */
+    private val localMatcher: LocalTrackMatcher by lazy {
+        LocalTrackMatcher(
+            storage =
+                object : OnlineMatchStorage {
+                    override fun read(key: String): String? = onlineMatchesPrefs.getString(key, null)
+
+                    override fun write(
+                        key: String,
+                        value: String,
+                    ) {
+                        onlineMatchesPrefs.edit().putString(key, value).apply()
+                    }
+                },
+            search = { query -> bridge.search(query) },
+            scope = scope,
+        )
+    }
 
     private val sessionFlow = MutableStateFlow(PlayerUiState())
     private val progressFlow = MutableStateFlow(PlaybackProgress())
@@ -131,19 +162,85 @@ class LegacyMusicAdapter(
             comments = commentsPort,
             accounts = accountsPort,
             settings = settingsPort,
+            scripts = scriptsPort,
             artwork = artworkPort,
             audio = audioPort,
         )
     }
 
     // region conversion
-    private fun Song.toUi(): TrackUi = toExpressiveTrack(state.downloadedSongKeys).also { trackCache[it.key] = this }
+    private fun Song.toUi(): TrackUi =
+        toExpressiveTrack(state.downloadedSongKeys)
+            .withOnlineCoverHint(this)
+            .also { trackCache[it.key] = this }
 
     private fun Song.toUi(downloadedOverride: Boolean): TrackUi =
         toExpressiveTrack(state.downloadedSongKeys, downloadedOverride)
+            .withOnlineCoverHint(this)
             .also { trackCache[it.key] = this }
 
-    private fun songOf(track: TrackUi): Song? = trackCache[track.key] ?: track.toLegacySong()?.also { trackCache[track.key] = it }
+    /**
+     * Local songs and legacy downloads without a saved cover get a pseudo cover URL that
+     * ArtworkPort resolves lazily through [localMatcher], so online covers reach every CoverArt
+     * slot without blocking library scans on network search.
+     */
+    private fun TrackUi.withOnlineCoverHint(song: Song): TrackUi {
+        if (!coverUrl.isNullOrBlank()) return this
+        if (!isLocal && !downloaded) return this
+        val hint = coverHintFor(song) ?: return this
+        return copy(coverUrl = hint)
+    }
+
+    private fun coverHintFor(song: Song): String? {
+        val cachedCover = localMatcher.cached(song.name, song.artist, song.durationMs)?.coverUrl
+        if (!cachedCover.isNullOrBlank()) return cachedCover
+        if (song.name.isBlank()) return null
+        return LocalOnlineCover.urlFor(song.name, song.artist, song.durationMs)
+    }
+
+    private fun songOf(track: TrackUi): Song? =
+        trackCache[track.key] ?: track
+            .toLegacySong()
+            ?.let { song ->
+                // The pseudo cover URL is an expressive-UI detail; never leak it into legacy layers.
+                if (LocalOnlineCover.parse(song.coverUrl.orEmpty()) != null) song.copy(coverUrl = null) else song
+            }?.also { trackCache[track.key] = it }
+
+    /**
+     * Legacy downloads only stored key → URI, so scans can only recover their platform/sourceId
+     * and a file-name title. Resolve the online entry once and persist the metadata so their
+     * cover, artist and album match newly downloaded songs.
+     */
+    private suspend fun enrichLegacyDownload(song: Song): Song {
+        if (song.platform == MusicPlatform.Local) return song
+        if (!song.coverUrl.isNullOrBlank() && song.artist.isNotBlank() && song.artist != "未知艺人") return song
+        legacyDownloadDetails[song.id]?.let { return mergeDownloadedDetail(song, it) }
+        val detail = safe(null) { bridge.songDetail(song.id) } ?: return song
+        val merged = mergeDownloadedDetail(song, detail)
+        legacyDownloadDetails[song.id] = merged
+        runCatching { bridge.rememberDownloadedMeta(merged) }
+        return merged
+    }
+
+    private fun mergeDownloadedDetail(
+        local: Song,
+        detail: Song,
+    ): Song =
+        local.copy(
+            name = detail.name.ifBlank { local.name },
+            artist = detail.artist.ifBlank { local.artist },
+            artists = detail.artists.ifEmpty { local.artists },
+            album = detail.album.ifBlank { local.album },
+            albumId = detail.albumId.takeIf { it != 0L } ?: local.albumId,
+            artistId = detail.artistId.takeIf { it != 0L } ?: local.artistId,
+            durationMs = if (local.durationMs > 0L) local.durationMs else detail.durationMs,
+            coverUrl = detail.coverUrl?.takeIf { it.isNotBlank() } ?: local.coverUrl,
+            bitrateKbps = if (local.bitrateKbps > 0) local.bitrateKbps else detail.bitrateKbps,
+            platformExtra = detail.platformExtra.ifBlank { local.platformExtra },
+            albumSourceId = detail.albumSourceId.ifBlank { local.albumSourceId },
+            artistSourceId = detail.artistSourceId.ifBlank { local.artistSourceId },
+            downloaded = true,
+        )
 
     private fun Playlist.toUi(kindOverride: PlaylistKindUi? = null): PlaylistUi = toExpressivePlaylist(kindOverride)
 
@@ -177,6 +274,17 @@ class LegacyMusicAdapter(
                     SelfCheckLevel.Fail -> 2
                 },
             group = group,
+        )
+
+    private fun ScriptInfo.toUi(): ScriptUi =
+        ScriptUi(
+            id = id,
+            name = name,
+            version = version,
+            description = description,
+            enabled = enabled,
+            catalogId = catalogId,
+            sourceUrl = sourceUrl,
         )
 
     private suspend fun <T> safe(
@@ -247,10 +355,22 @@ class LegacyMusicAdapter(
             override suspend fun image(
                 url: String,
                 maxEdge: Int,
-            ) = bridge.image(url, maxEdge)
+            ) = withContext(Dispatchers.IO) {
+                resolveOnlineCoverUrl(url)?.let { bridge.image(it, maxEdge) }
+            }
 
-            override suspend fun palette(url: String): List<Int>? = bridge.coverPalette(url)
+            override suspend fun palette(url: String): List<Int>? =
+                withContext(Dispatchers.IO) {
+                    resolveOnlineCoverUrl(url)?.let { bridge.coverPalette(it) }
+                }
         }
+
+    /** Resolves pseudo local-cover URLs to real online artwork URLs (null when unmatched). */
+    private suspend fun resolveOnlineCoverUrl(url: String): String? {
+        val query = LocalOnlineCover.parse(url) ?: return url
+        val match = safe(null) { localMatcher.match(query.first, query.second, query.third) } ?: return null
+        return match.coverUrl?.takeIf { it.isNotBlank() }
+    }
     // endregion
 
     // region catalog
@@ -499,12 +619,20 @@ class LegacyMusicAdapter(
                     .map { it.toUi(PlaylistKindUi.Playlist) }
 
             override suspend fun localPlaylists(): List<PlaylistUi> =
-                safe(emptyList()) { bridge.localPlaylists() }.sortedBy { it.order }.map { it.toUi() }
+                safe(emptyList()) { bridge.localPlaylists() }
+                    .sortedBy { it.order }
+                    .map { local ->
+                        val ui = local.toUi()
+                        val cover = ui.coverUrl?.takeIf { it.isNotBlank() } ?: local.songs.firstOrNull()?.let(::coverHintFor)
+                        if (cover == null) ui else ui.copy(coverUrl = cover)
+                    }
 
             override suspend fun localTracks(): List<TrackUi> = safe(emptyList()) { bridge.scanLocalMusic() }.map { it.toUi() }
 
             override suspend fun downloadedTracks(): List<TrackUi> =
-                safe(emptyList()) { bridge.scanDownloadedMusic() }.map { it.toUi(downloadedOverride = true) }
+                safe(emptyList()) { bridge.scanDownloadedMusic() }
+                    .map { enrichLegacyDownload(it) }
+                    .map { it.toUi(downloadedOverride = true) }
 
             override suspend fun recentTracks(): List<TrackUi> = state.recentSongs.map { it.toUi() }
 
@@ -530,7 +658,7 @@ class LegacyMusicAdapter(
                     DetailUi(
                         title = local.name,
                         subtitle = "${local.songs.size} 首歌曲",
-                        coverUrl = local.coverUrl ?: local.songs.firstOrNull()?.coverUrl,
+                        coverUrl = local.coverUrl?.takeIf { it.isNotBlank() } ?: local.songs.firstOrNull()?.let(::coverHintFor),
                         tracks = local.songs.map { it.toUi() },
                     )
                 }
@@ -549,49 +677,92 @@ class LegacyMusicAdapter(
                     }
                 }
 
-            override fun download(tracks: List<TrackUi>) {
+            override fun download(
+                tracks: List<TrackUi>,
+                qualityLevel: String?,
+            ) {
                 val songs = tracks.mapNotNull(::songOf).filter { it.platform != MusicPlatform.Local }
-                if (songs.isNotEmpty()) bridge.downloadSongs(songs)
+                if (songs.isNotEmpty()) bridge.downloadSongs(songs, qualityLevel)
+            }
+
+            override suspend fun downloadQualities(tracks: List<TrackUi>): List<DownloadQualityUi> {
+                val songs = tracks.mapNotNull(::songOf).filter { it.platform != MusicPlatform.Local }
+                if (songs.isEmpty()) return emptyList()
+                if (songs.size == 1) {
+                    val song = songs.first()
+                    val qualities =
+                        if (song.platform == MusicPlatform.Netease) {
+                            safe(emptyList()) { bridge.songQualities(song.sourceId.toLongOrNull() ?: song.id) }
+                        } else {
+                            emptyList()
+                        }
+                    return buildDownloadQualities(qualities, song.durationMs, singleTrack = true)
+                }
+                val averageDuration =
+                    songs
+                        .map { it.durationMs }
+                        .filter { it > 0L }
+                        .average()
+                        .takeIf { !it.isNaN() }
+                        ?.toLong() ?: 0L
+                return defaultDownloadQualities(averageDuration)
+            }
+
+            override suspend fun deleteDownload(track: TrackUi): Boolean {
+                val song = songOf(track) ?: return false
+                return safe(false) { bridge.deleteDownloadedSong(song) }
             }
         }
 
     private val lyricsPort =
         object : LyricsPort {
-            override suspend fun lyrics(track: TrackUi): LyricsUi {
-                val song = songOf(track) ?: return LyricsUi(track.key, message = "无法识别歌曲来源")
-                val load: MusicLoadResult<List<LyricLine>> =
-                    if (song.platform == MusicPlatform.Netease) {
-                        try {
-                            bridge.lyricResult(song.sourceId.toLongOrNull() ?: song.id)
-                        } catch (cancellation: CancellationException) {
-                            throw cancellation
-                        } catch (throwable: Throwable) {
-                            MusicLoadResult(
-                                emptyList(),
-                                MusicLoadError(MusicLoadErrorKind.Unknown, throwable.message ?: "歌词加载失败"),
-                            )
+            override suspend fun lyrics(track: TrackUi): LyricsUi =
+                withContext(Dispatchers.IO) {
+                    val original = songOf(track) ?: return@withContext LyricsUi(track.key, message = "无法识别歌曲来源")
+                    val song =
+                        if (original.platform == MusicPlatform.Local) {
+                            // Local files have no platform id: match them online first, then reuse the
+                            // matched catalogue entry for lyrics.
+                            val match =
+                                safe(null) { localMatcher.match(original.name, original.artist, original.durationMs) }
+                                    ?: return@withContext LyricsUi(track.key, message = "未匹配到在线歌词")
+                            match.toSong()
+                        } else {
+                            original
                         }
-                    } else {
-                        try {
-                            MusicLoadResult(bridge.lyricFor(song) ?: emptyList())
-                        } catch (cancellation: CancellationException) {
-                            throw cancellation
-                        } catch (throwable: Throwable) {
-                            MusicLoadResult(
-                                emptyList(),
-                                MusicLoadError(MusicLoadErrorKind.Unknown, throwable.message ?: "歌词加载失败"),
-                            )
+                    val load: MusicLoadResult<List<LyricLine>> =
+                        if (song.platform == MusicPlatform.Netease) {
+                            try {
+                                bridge.lyricResult(song.sourceId.toLongOrNull() ?: song.id)
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (throwable: Throwable) {
+                                MusicLoadResult(
+                                    emptyList(),
+                                    MusicLoadError(MusicLoadErrorKind.Unknown, throwable.message ?: "歌词加载失败"),
+                                )
+                            }
+                        } else {
+                            try {
+                                MusicLoadResult(bridge.lyricFor(song) ?: emptyList())
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (throwable: Throwable) {
+                                MusicLoadResult(
+                                    emptyList(),
+                                    MusicLoadError(MusicLoadErrorKind.Unknown, throwable.message ?: "歌词加载失败"),
+                                )
+                            }
                         }
-                    }
-                val lines = load.value.map { it.toPortLine() }
-                val message =
-                    when {
-                        load.error != null -> load.error?.message ?: "歌词加载失败"
-                        lines.isEmpty() -> "这首歌暂时没有歌词"
-                        else -> null
-                    }
-                return LyricsUi(trackKey = track.key, lines = lines, message = message)
-            }
+                    val lines = load.value.map { it.toPortLine() }
+                    val message =
+                        when {
+                            load.error != null -> load.error?.message ?: "歌词加载失败"
+                            lines.isEmpty() -> "这首歌暂时没有歌词"
+                            else -> null
+                        }
+                    LyricsUi(trackKey = track.key, lines = lines, message = message)
+                }
 
             override suspend fun comments(track: TrackUi): List<CommentUi> {
                 val song = songOf(track) ?: return emptyList()
@@ -611,7 +782,28 @@ class LegacyMusicAdapter(
                 line: String?,
                 translation: String?,
             ) {
-                songOf(track)?.let { bridge.shareLyricPoster(it, line, translation) }
+                val song = songOf(track) ?: return
+                if (!song.coverUrl.isNullOrBlank()) {
+                    bridge.shareLyricPoster(song, line, translation)
+                    return
+                }
+                val hint = track.coverUrl?.let(LocalOnlineCover::parse)
+                if (song.platform == MusicPlatform.Local || hint != null) {
+                    scope.launch {
+                        val match =
+                            safe(null) {
+                                if (hint != null) {
+                                    localMatcher.match(hint.first, hint.second, hint.third)
+                                } else {
+                                    localMatcher.match(song.name, song.artist, song.durationMs)
+                                }
+                            }
+                        val posterSong = match?.coverUrl?.takeIf { it.isNotBlank() }?.let { song.copy(coverUrl = it) } ?: song
+                        bridge.shareLyricPoster(posterSong, line, translation)
+                    }
+                } else {
+                    bridge.shareLyricPoster(song, line, translation)
+                }
             }
         }
 
@@ -940,6 +1132,54 @@ class LegacyMusicAdapter(
             override suspend fun selfRepair(): List<SelfCheckRowUi> = bridge.selfRepair().map { it.toUi() }
 
             override fun appVersion(): String = bridge.appVersion
+        }
+
+    private val scriptsPort =
+        object : ScriptsPort {
+            override val scripts: StateFlow<List<ScriptUi>> =
+                snapshotFlow { state.scripts.map { it.toUi() } }
+                    .stateIn(
+                        scope = scope,
+                        started = SharingStarted.Eagerly,
+                        initialValue = state.scripts.map { it.toUi() },
+                    )
+
+            override val catalogCommit: String = PdoneCatalogCommit.take(7)
+
+            override val catalogSources: List<ScriptSourceUi> =
+                PdoneScriptSources.map { source ->
+                    ScriptSourceUi(
+                        id = source.id,
+                        name = source.name,
+                        url = source.url,
+                        sha256 = source.sha256,
+                    )
+                }
+
+            override fun openFilePicker() {
+                bridge.openScriptPicker()
+            }
+
+            override fun setEnabled(
+                id: String,
+                enabled: Boolean,
+            ) {
+                bridge.setScriptEnabled(id, enabled)
+            }
+
+            override fun remove(id: String) {
+                bridge.removeScript(id)
+            }
+
+            override fun loadSample() {
+                bridge.loadSampleScript()
+            }
+
+            override suspend fun importFromUrl(
+                url: String,
+                catalogId: String,
+                expectedSha256: String,
+            ): ScriptUi? = bridge.importScriptFromUrl(url, catalogId, expectedSha256)?.toUi()
         }
 
     private fun readExpressivePrefs(): ExpressivePrefs {

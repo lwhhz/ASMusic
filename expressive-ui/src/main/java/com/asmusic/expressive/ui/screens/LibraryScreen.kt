@@ -20,20 +20,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -100,6 +105,7 @@ fun LibraryScreen(
     state: AppUiState,
 ) {
     var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
+    var pendingDelete by remember { mutableStateOf<TrackUi?>(null) }
     val tabs = remember { listOf("歌单", "最近", "本地", "下载") }
     val load = rememberLoad("library", state.refreshToken) { loadLibrary(controller.ports.library) }
     val scope = rememberCoroutineScope()
@@ -314,6 +320,29 @@ fun LibraryScreen(
                                         isCurrent = current,
                                         isPlaying = current && state.player.isPlaying,
                                         onClick = { controller.playFrom(data.downloaded, track) },
+                                        trailing = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(
+                                                    text = track.durationText,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                IconButton(
+                                                    onClick = { pendingDelete = track },
+                                                    modifier = Modifier.size(40.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "删除下载：${track.title}",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(22.dp),
+                                                    )
+                                                }
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -321,6 +350,28 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+        val deleteTarget = pendingDelete
+        if (deleteTarget != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDelete = null },
+                title = { Text("删除已下载歌曲？") },
+                text = { Text("《${deleteTarget.title}》将从设备中移除，同时清除下载记录，之后需要重新下载。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingDelete = null
+                            controller.deleteDownload(deleteTarget)
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text("删除")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+                },
+            )
         }
     }
 }

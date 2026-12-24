@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
@@ -53,7 +54,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -123,6 +123,7 @@ import com.asmusic.expressive.ui.design.PlaybackShapeGlyph
 import com.asmusic.expressive.ui.design.PlayerSheetState
 import com.asmusic.expressive.ui.design.coverDerivedColorScheme
 import com.asmusic.expressive.ui.design.rememberExpressiveScheme
+import com.asmusic.expressive.ui.design.rememberMorphingSkipPair
 import com.asmusic.expressive.ui.design.toExpressiveShape
 import com.asmusic.expressive.ui.port.CoverColorModeUi
 import com.asmusic.expressive.ui.port.LyricsUi
@@ -132,6 +133,7 @@ import com.asmusic.expressive.ui.screens.AccountsScreen
 import com.asmusic.expressive.ui.screens.AlbumDetailScreen
 import com.asmusic.expressive.ui.screens.ArtistDetailScreen
 import com.asmusic.expressive.ui.screens.DiscoverScreen
+import com.asmusic.expressive.ui.screens.DownloadQualitySheet
 import com.asmusic.expressive.ui.screens.HomeScreen
 import com.asmusic.expressive.ui.screens.LibraryScreen
 import com.asmusic.expressive.ui.screens.LikedDetailScreen
@@ -140,6 +142,7 @@ import com.asmusic.expressive.ui.screens.LocalPlaylistDetailScreen
 import com.asmusic.expressive.ui.screens.PlayerScreen
 import com.asmusic.expressive.ui.screens.PlaylistDetailScreen
 import com.asmusic.expressive.ui.screens.ProfileScreen
+import com.asmusic.expressive.ui.screens.ScriptsScreen
 import com.asmusic.expressive.ui.screens.SearchScreen
 import com.asmusic.expressive.ui.screens.SelfCheckScreen
 import com.asmusic.expressive.ui.screens.SettingsScreen
@@ -404,6 +407,15 @@ private fun AppShell(
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 16.dp, vertical = baseSnackbarPadding),
             )
+            val downloadDialog = state.downloadDialog
+            if (downloadDialog != null) {
+                DownloadQualitySheet(
+                    dialog = downloadDialog,
+                    preferredLevel = state.preferences.wifiQuality,
+                    onConfirm = { option -> controller.confirmDownload(option.level, option.label) },
+                    onDismiss = controller::dismissDownloadDialog,
+                )
+            }
         }
     }
 }
@@ -439,6 +451,7 @@ private fun AppContent(
                 AppRoute.Accounts -> AccountsScreen(controller, state)
                 AppRoute.Stats -> StatsScreen(controller, state)
                 AppRoute.SelfCheck -> SelfCheckScreen(controller, state)
+                AppRoute.Scripts -> ScriptsScreen(controller)
                 else -> HomeScreen(controller, state)
             }
         }
@@ -595,6 +608,7 @@ private fun MiniPlayerBar(
         }
     val duration = state.progress.durationMs.takeIf { it > 0L } ?: track.durationMs
     val trackCoverShape = ExpressiveShapes.trackCover(track.key).toExpressiveShape()
+    val (previousSkipShape, nextSkipShape) = rememberMorphingSkipPair(track.key, reduceMotion)
     val barShape = ExpressiveShapes.playerBarShape
     val artist = track.artist.ifBlank { "未知歌手" }
     val showMiniLyrics = prefs.showMiniLyrics
@@ -932,7 +946,7 @@ private fun MiniPlayerBar(
                                 contentDescription = "上一首",
                                 onClick = controller::previous,
                                 modifier = Modifier.size(sideSize),
-                                shape = MaterialShapes.Cookie6Sided.toShape(),
+                                shape = previousSkipShape,
                                 containerColor = onBar.copy(alpha = 0.14f),
                                 contentColor = onBar,
                                 iconSize = sideIcon,
@@ -951,7 +965,7 @@ private fun MiniPlayerBar(
                                 contentDescription = "下一首",
                                 onClick = controller::next,
                                 modifier = Modifier.size(sideSize),
-                                shape = MaterialShapes.Cookie4Sided.toShape(),
+                                shape = nextSkipShape,
                                 containerColor = onBar.copy(alpha = 0.14f),
                                 contentColor = onBar,
                                 iconSize = sideIcon,
@@ -963,7 +977,12 @@ private fun MiniPlayerBar(
             // Long-press bubble: larger than the old capsule bubble and floats outside the dock.
             AnimatedVisibility(
                 visible = scrubbing,
-                modifier = Modifier.align(Alignment.TopStart).offset { bubbleOffset },
+                // Let the scale/fade layer measure the full 112dp square while the dock stays 80dp.
+                modifier =
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .offset { bubbleOffset }
+                        .wrapContentHeight(unbounded = true, align = Alignment.Top),
                 enter =
                     fadeIn(tween(if (reduceMotion) 0 else 120)) +
                         scaleIn(tween(if (reduceMotion) 0 else 150), initialScale = 0.86f),

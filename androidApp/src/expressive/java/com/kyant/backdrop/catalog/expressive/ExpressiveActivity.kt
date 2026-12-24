@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
@@ -75,18 +76,18 @@ class ExpressiveActivity :
                     runCatching {
                         contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     }.getOrNull()
-                if (content.isNullOrBlank()) {
-                    MusicServices.bridge.showToast("文件读取失败")
-                } else {
-                    val info = MusicServices.bridge.importScript(name, content)
-                    MusicServices.bridge.showToast(
+                val message =
+                    if (content.isNullOrBlank()) {
+                        "文件读取失败"
+                    } else {
+                        val info = MusicServices.bridge.importScript(name, content)
                         when {
                             info == null -> "脚本格式无法识别"
                             info.enabled -> "已导入 ${info.name}"
                             else -> "已导入 ${info.name}，请在脚本列表中手动启用"
-                        },
-                    )
-                }
+                        }
+                    }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             }
 
         MusicRuntime.ensure(applicationContext)

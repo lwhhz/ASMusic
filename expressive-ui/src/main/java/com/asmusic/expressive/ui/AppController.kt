@@ -2,11 +2,13 @@ package com.asmusic.expressive.ui
 
 import androidx.compose.runtime.Immutable
 import com.asmusic.expressive.ui.port.ArtistUi
+import com.asmusic.expressive.ui.port.DownloadQualityUi
 import com.asmusic.expressive.ui.port.PlaybackProgress
 import com.asmusic.expressive.ui.port.PlayerUiState
 import com.asmusic.expressive.ui.port.PlaylistUi
 import com.asmusic.expressive.ui.port.TrackUi
 import com.asmusic.expressive.ui.port.UiPreferences
+import com.asmusic.expressive.ui.port.defaultDownloadQualities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +54,17 @@ sealed interface AppRoute {
     data object Stats : AppRoute
 
     data object SelfCheck : AppRoute
+
+    data object Scripts : AppRoute
 }
+
+/** Tracks waiting for the user to pick a download quality, plus the loaded quality tiers. */
+@Immutable
+data class DownloadDialogState(
+    val tracks: List<TrackUi>,
+    val options: List<DownloadQualityUi> = emptyList(),
+    val loading: Boolean = true,
+)
 
 @Immutable
 data class AppUiState(
@@ -65,6 +77,7 @@ data class AppUiState(
     val queueExpanded: Boolean = false,
     val refreshToken: Int = 0,
     val message: String? = null,
+    val downloadDialog: DownloadDialogState? = null,
 )
 
 /**
@@ -79,6 +92,7 @@ class AppController(
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     private var messageJob: Job? = null
+    private var downloadDialogJob: Job? = null
 
     init {
         scope.launch {
@@ -233,6 +247,73 @@ class AppController(
     fun setPlaybackQuality(level: String?) {
         ports.player.setPlaybackQuality(level)
         showMessage(if (level == null) "音质已切换为自动" else "音质：$level")
+    }
+    // endregion
+
+    // region Download
+
+    /**
+     * Opens the download-quality sheet for the downloadable subset of [tracks]. Songs already on
+     * this device or already downloaded are left out with a clear message instead of a dead dialog.
+     */
+    fun requestDownload(tracks: List<TrackUi>) {
+        if (tracks.isEmpty()) return
+        val downloadedKeys = current.player.downloadedKeys
+        val candidates = tracks.filterNot { it.isLocal || it.downloaded || it.key in downloadedKeys }
+        if (candidates.isEmpty()) {
+            showMessage(if (tracks.all { it.isLocal }) "所选歌曲已在本机" else "所选歌曲已下载，可在音乐库的下载页管理")
+            return
+        }
+        downloadDialogJob?.cancel()
+        _state.update { it.copy(downloadDialog = DownloadDialogState(candidates, loading = true)) }
+        downloadDialogJob =
+            scope.launch {
+                val options =
+                    runCatching { ports.library.downloadQualities(candidates) }
+                        .getOrNull()
+                        .orEmpty()
+                        .ifEmpty { defaultDownloadQualities(candidates.firstOrNull()?.durationMs ?: 0L) }
+                _state.update { state ->
+                    val pending = state.downloadDialog ?: return@update state
+                    if (pending.tracks.map { it.key } != candidates.map { it.key }) return@update state
+                    state.copy(downloadDialog = pending.copy(options = options, loading = false))
+                }
+            }
+    }
+
+    fun confirmDownload(
+        level: String,
+        label: String,
+    ) {
+        val pending = current.downloadDialog ?: return
+        if (pending.loading) return
+        downloadDialogJob?.cancel()
+        ports.library.download(pending.tracks, level)
+        _state.update { it.copy(downloadDialog = null) }
+        showMessage(
+            if (pending.tracks.size == 1) {
+                "已按${label}音质加入下载队列：《${pending.tracks.first().title}》"
+            } else {
+                "已按${label}音质把 ${pending.tracks.size} 首歌曲加入下载队列"
+            },
+        )
+    }
+
+    fun dismissDownloadDialog() {
+        downloadDialogJob?.cancel()
+        _state.update { it.copy(downloadDialog = null) }
+    }
+
+    fun deleteDownload(track: TrackUi) {
+        scope.launch {
+            val removed = runCatching { ports.library.deleteDownload(track) }.getOrDefault(false)
+            if (removed) {
+                refresh()
+                showMessage("已删除《${track.title}》的下载")
+            } else {
+                showMessage("删除失败，请稍后重试")
+            }
+        }
     }
     // endregion
 

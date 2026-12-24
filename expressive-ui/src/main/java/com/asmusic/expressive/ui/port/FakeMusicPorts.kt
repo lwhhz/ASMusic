@@ -40,6 +40,10 @@ class FakeMusicState {
         )
 
     val likedKeys = mutableSetOf<String>()
+    val removedDownloadedKeys = mutableSetOf<String>()
+    val downloadRequests = mutableListOf<Pair<List<String>, String?>>()
+    val scripts = MutableStateFlow<List<ScriptUi>>(emptyList())
+    var scriptPickerOpened = 0
 
     fun play(
         tracks: List<TrackUi>,
@@ -344,7 +348,11 @@ fun fakePorts(seed: FakeMusicState = FakeMusicState()): MusicPorts {
                     )
                 }
 
-            override suspend fun downloadedTracks() = seed.tracks.take(2).map { it.copy(downloaded = true) }
+            override suspend fun downloadedTracks() =
+                seed.tracks
+                    .take(2)
+                    .filterNot { it.key in seed.removedDownloadedKeys }
+                    .map { it.copy(downloaded = true) }
 
             override suspend fun recentTracks() = seed.tracks.take(3)
 
@@ -357,7 +365,17 @@ fun fakePorts(seed: FakeMusicState = FakeMusicState()): MusicPorts {
 
             override suspend fun requestLocalPermission() = false
 
-            override fun download(tracks: List<TrackUi>) = Unit
+            override suspend fun downloadQualities(tracks: List<TrackUi>): List<DownloadQualityUi> =
+                defaultDownloadQualities(tracks.firstOrNull()?.durationMs ?: 0L)
+
+            override fun download(
+                tracks: List<TrackUi>,
+                qualityLevel: String?,
+            ) {
+                seed.downloadRequests.add(tracks.map { it.key } to qualityLevel)
+            }
+
+            override suspend fun deleteDownload(track: TrackUi): Boolean = seed.removedDownloadedKeys.add(track.key)
         }
 
     val lyrics =
@@ -606,6 +624,86 @@ fun fakePorts(seed: FakeMusicState = FakeMusicState()): MusicPorts {
             override fun appVersion(): String = "preview"
         }
 
+    val scripts =
+        object : ScriptsPort {
+            override val scripts: StateFlow<List<ScriptUi>> = seed.scripts.asStateFlow()
+
+            override val catalogCommit: String = "demo123"
+
+            override val catalogSources: List<ScriptSourceUi> =
+                listOf(
+                    ScriptSourceUi(
+                        id = "demo-source",
+                        name = "DemoSource",
+                        url = "https://example.com/demo-source.js",
+                        sha256 = "demo",
+                    ),
+                )
+
+            override fun openFilePicker() {
+                seed.scriptPickerOpened++
+            }
+
+            override fun setEnabled(
+                id: String,
+                enabled: Boolean,
+            ) {
+                seed.scripts.value =
+                    seed.scripts.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
+            }
+
+            override fun remove(id: String) {
+                seed.scripts.value = seed.scripts.value.filterNot { it.id == id }
+            }
+
+            override fun loadSample() {
+                val sample =
+                    ScriptUi(
+                        id = "sample",
+                        name = "示例音源",
+                        version = "1.0.0",
+                        description = "内置示例脚本",
+                        enabled = true,
+                    )
+                seed.scripts.value = seed.scripts.value.filterNot { it.id == sample.id } + sample
+            }
+
+            override suspend fun importFromUrl(
+                url: String,
+                catalogId: String,
+                expectedSha256: String,
+            ): ScriptUi? {
+                if (!url.startsWith("https://") || url.contains("fail")) return null
+                val existing =
+                    seed.scripts.value.firstOrNull {
+                        (catalogId.isNotBlank() && it.catalogId == catalogId) || it.sourceUrl == url
+                    }
+                val fallbackName =
+                    catalogId.ifBlank {
+                        url
+                            .substringAfterLast('/')
+                            .substringBefore('?')
+                            .removeSuffix(".js")
+                            .ifBlank { "remote" }
+                    }
+                val info =
+                    ScriptUi(
+                        id = existing?.id ?: "script-${seed.scripts.value.size + 1}",
+                        name = existing?.name ?: fallbackName.replaceFirstChar { it.uppercase() },
+                        version = "1.0.0",
+                        description = "通过链接导入的示例脚本",
+                        enabled = existing?.enabled ?: false,
+                        catalogId = catalogId,
+                        sourceUrl = url,
+                    )
+                seed.scripts.value =
+                    seed.scripts.value.filterNot {
+                        it.id == info.id || it.name == info.name || (catalogId.isNotBlank() && it.catalogId == catalogId)
+                    } + info
+                return info
+            }
+        }
+
     val artwork =
         object : ArtworkPort {
             override suspend fun image(
@@ -616,5 +714,5 @@ fun fakePorts(seed: FakeMusicState = FakeMusicState()): MusicPorts {
             override suspend fun palette(url: String): List<Int>? = null
         }
 
-    return MusicPorts(player, catalog, library, lyrics, comments, accounts, settings, artwork)
+    return MusicPorts(player, catalog, library, lyrics, comments, accounts, settings, scripts, artwork)
 }
