@@ -54,6 +54,7 @@ import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.components.TrackRow
 import com.asmusic.expressive.ui.design.AppSpacing
 import com.asmusic.expressive.ui.design.ExpressiveShapes
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.design.toExpressiveShape
 import com.asmusic.expressive.ui.port.ArtistUi
 import com.asmusic.expressive.ui.port.DetailUi
@@ -224,7 +225,7 @@ private fun DetailBody(
                             }
                             LazyColumn(
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                                contentPadding = PaddingValues(top = AppSpacing.sm, bottom = 140.dp),
+                                contentPadding = PaddingValues(top = AppSpacing.sm, bottom = 140.dp + LocalBottomOverlayInset.current),
                                 verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                             ) {
                                 detailSupplementalItems(detail, albums, controller, state)
@@ -233,7 +234,7 @@ private fun DetailBody(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 140.dp),
+                            contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 140.dp + LocalBottomOverlayInset.current),
                             verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                         ) {
                             item(key = "hero") {

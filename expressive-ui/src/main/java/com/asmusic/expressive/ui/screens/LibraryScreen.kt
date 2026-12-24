@@ -55,6 +55,7 @@ import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.components.TrackRow
 import com.asmusic.expressive.ui.design.AppSpacing
 import com.asmusic.expressive.ui.design.ExpressiveShapes
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.design.responsiveGridColumns
 import com.asmusic.expressive.ui.design.toExpressiveShape
 import com.asmusic.expressive.ui.port.LibraryPort
@@ -107,7 +108,7 @@ fun LibraryScreen(
         val columns = responsiveGridColumns(maxWidth)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 116.dp),
+            contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 116.dp + LocalBottomOverlayInset.current),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
         ) {
             item(key = "header") {

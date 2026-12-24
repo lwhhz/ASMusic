@@ -104,6 +104,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.asmusic.expressive.ui.components.CoverArt
@@ -115,6 +116,7 @@ import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.design.ExpressiveShapes
 import com.asmusic.expressive.ui.design.ExpressiveTheme
 import com.asmusic.expressive.ui.design.LocalArtwork
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.design.LocalReduceMotion
 import com.asmusic.expressive.ui.design.LyricsIndex
 import com.asmusic.expressive.ui.design.PlaybackShapeGlyph
@@ -351,15 +353,22 @@ private fun AppShell(
                     if (sheet.overlayActive) Modifier.clearAndSetSemantics {} else Modifier
                 // The app, dock and navigation bar stay composed underneath the player sheet so the
                 // dock can grow continuously into the full-screen player and collapse back into place.
+                // Phone layout: page content fills the whole window and scrolls behind the floating
+                // dock/navigation surfaces (no opaque backing strip); the bars are drawn on top in
+                // a bottom-aligned overlay column.
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).then(baseSemanticsModifier)) {
-                    Column(Modifier.fillMaxSize()) {
-                        AppContent(
-                            controller = controller,
-                            state = state,
-                            activeRoute = activeRoute,
-                            reduceMotion = reduceMotion,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        )
+                    val bottomOverlayInset =
+                        (if (state.player.current != null) 88.dp else 0.dp) +
+                            (if (activeRoute == null) 92.dp else 0.dp)
+                    AppContent(
+                        controller = controller,
+                        state = state,
+                        activeRoute = activeRoute,
+                        reduceMotion = reduceMotion,
+                        bottomOverlayInset = bottomOverlayInset,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         if (state.player.current != null) {
                             MiniPlayerBar(
                                 controller = controller,
@@ -406,29 +415,32 @@ private fun AppContent(
     activeRoute: AppRoute?,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
+    bottomOverlayInset: Dp = 0.dp,
 ) {
-    Crossfade(
-        targetState = activeRoute ?: state.tab,
-        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 220),
-        label = "app-content",
-        modifier = modifier,
-    ) { target ->
-        when (target) {
-            AppTab.Home -> HomeScreen(controller, state)
-            AppTab.Discover -> DiscoverScreen(controller, state)
-            AppTab.Library -> LibraryScreen(controller, state)
-            AppTab.Profile -> ProfileScreen(controller, state)
-            AppRoute.Search -> SearchScreen(controller)
-            is AppRoute.PlaylistDetail -> PlaylistDetailScreen(target, controller, state)
-            is AppRoute.AlbumDetail -> AlbumDetailScreen(target, controller, state)
-            is AppRoute.ArtistDetail -> ArtistDetailScreen(target, controller, state)
-            is AppRoute.LocalPlaylistDetail -> LocalPlaylistDetailScreen(target, controller, state)
-            AppRoute.LikedDetail -> LikedDetailScreen(controller, state)
-            AppRoute.Settings -> SettingsScreen(controller, state)
-            AppRoute.Accounts -> AccountsScreen(controller, state)
-            AppRoute.Stats -> StatsScreen(controller, state)
-            AppRoute.SelfCheck -> SelfCheckScreen(controller, state)
-            else -> HomeScreen(controller, state)
+    CompositionLocalProvider(LocalBottomOverlayInset provides bottomOverlayInset) {
+        Crossfade(
+            targetState = activeRoute ?: state.tab,
+            animationSpec = tween(durationMillis = if (reduceMotion) 0 else 220),
+            label = "app-content",
+            modifier = modifier,
+        ) { target ->
+            when (target) {
+                AppTab.Home -> HomeScreen(controller, state)
+                AppTab.Discover -> DiscoverScreen(controller, state)
+                AppTab.Library -> LibraryScreen(controller, state)
+                AppTab.Profile -> ProfileScreen(controller, state)
+                AppRoute.Search -> SearchScreen(controller)
+                is AppRoute.PlaylistDetail -> PlaylistDetailScreen(target, controller, state)
+                is AppRoute.AlbumDetail -> AlbumDetailScreen(target, controller, state)
+                is AppRoute.ArtistDetail -> ArtistDetailScreen(target, controller, state)
+                is AppRoute.LocalPlaylistDetail -> LocalPlaylistDetailScreen(target, controller, state)
+                AppRoute.LikedDetail -> LikedDetailScreen(controller, state)
+                AppRoute.Settings -> SettingsScreen(controller, state)
+                AppRoute.Accounts -> AccountsScreen(controller, state)
+                AppRoute.Stats -> StatsScreen(controller, state)
+                AppRoute.SelfCheck -> SelfCheckScreen(controller, state)
+                else -> HomeScreen(controller, state)
+            }
         }
     }
 }

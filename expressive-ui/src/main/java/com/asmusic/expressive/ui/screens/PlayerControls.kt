@@ -400,6 +400,9 @@ internal fun PlaybackCapsule(
         onTogglePlay = onTogglePlay,
         onSeekFraction = onSeekFraction,
         modifier = modifier,
+        // The time bubble floats above the capsule without reserving layout height, so showing
+        // it never shifts the player stage, title or bottom controls.
+        reserveBubbleSpace = false,
     )
 }
 

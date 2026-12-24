@@ -64,7 +64,12 @@ class ExpressiveAppRobolectricTest {
     private fun scrollAndClick(text: String) {
         // Scrolling animations need the clock; these settled screens have no looping indicators.
         rule.mainClock.autoAdvance = true
-        rule.onNodeWithText(text).performScrollTo().performClick()
+        val node = rule.onNodeWithText(text)
+        node.performScrollTo()
+        // Content now renders underneath the floating dock/navigation overlay; performScrollTo
+        // only guarantees viewport visibility, so dispatch the row's own click action instead of
+        // a raw touch that could land on the floating bar drawn above the list's last row.
+        node.performSemanticsAction(SemanticsActions.OnClick)
         rule.mainClock.autoAdvance = false
     }
 

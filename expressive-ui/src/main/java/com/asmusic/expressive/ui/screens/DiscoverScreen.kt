@@ -42,6 +42,7 @@ import com.asmusic.expressive.ui.components.LoadingBlock
 import com.asmusic.expressive.ui.components.PageTitle
 import com.asmusic.expressive.ui.components.PlaylistCard
 import com.asmusic.expressive.ui.design.AppSpacing
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.design.responsiveGridColumns
 import com.asmusic.expressive.ui.port.PlaylistUi
 import kotlinx.coroutines.CancellationException
@@ -135,7 +136,7 @@ fun DiscoverScreen(
         val columns = responsiveGridColumns(maxWidth)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 116.dp),
+            contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 116.dp + LocalBottomOverlayInset.current),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
         ) {
             item(key = "header") {

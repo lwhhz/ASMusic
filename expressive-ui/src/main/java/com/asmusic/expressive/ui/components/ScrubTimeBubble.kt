@@ -1,5 +1,6 @@
 package com.asmusic.expressive.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -47,13 +50,25 @@ fun ScrubTimeBubble(
         if (darkTheme) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
     val contentColor =
         if (darkTheme) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
+    // Bright theme accent stroke so the floating shape stays legible over covers and page
+    // content without needing any shadow or opaque backing.
+    val outlineColor =
+        if (darkTheme) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            lerp(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary, 0.36f)
+        }
     Surface(
-        modifier = modifier.size(size),
+        // Parents such as the 80dp dock or the playback capsule only give their children the
+        // parent height. Measure the 1:1 shape unbounded and top-align it so constrained parents
+        // cannot squash it into a non-square rectangle.
+        modifier = modifier.wrapContentHeight(unbounded = true, align = Alignment.Top).size(size),
         shape = shape,
         color = containerColor,
         contentColor = contentColor,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
+        border = BorderStroke(2.dp, outlineColor),
     ) {
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),

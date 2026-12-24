@@ -35,6 +35,7 @@ import com.asmusic.expressive.ui.components.LoadingBlock
 import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.design.AppSpacing
 import com.asmusic.expressive.ui.design.ExpressiveShapes
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.design.toExpressiveShape
 import com.asmusic.expressive.ui.port.StatRowUi
 import com.asmusic.expressive.ui.port.StatsUi
@@ -70,7 +71,13 @@ private fun StatsContent(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
+        contentPadding =
+            PaddingValues(
+                start = AppSpacing.md,
+                end = AppSpacing.md,
+                top = AppSpacing.sm,
+                bottom = AppSpacing.sm + LocalBottomOverlayInset.current,
+            ),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
     ) {
         item(key = "metrics") {

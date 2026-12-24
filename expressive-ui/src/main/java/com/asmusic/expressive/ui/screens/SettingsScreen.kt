@@ -44,6 +44,7 @@ import com.asmusic.expressive.ui.AppUiState
 import com.asmusic.expressive.ui.components.DetailTopBar
 import com.asmusic.expressive.ui.components.ExpressiveSegmentedControl
 import com.asmusic.expressive.ui.design.AppSpacing
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.port.CacheScopeUi
 import com.asmusic.expressive.ui.port.CacheUi
 import com.asmusic.expressive.ui.port.CoverColorModeUi
@@ -121,7 +122,7 @@ fun SettingsScreen(
         DetailTopBar(title = "设置", onBack = controller::back)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 112.dp, top = AppSpacing.xs),
+            contentPadding = PaddingValues(bottom = 112.dp + LocalBottomOverlayInset.current, top = AppSpacing.xs),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
         ) {
             item(key = "appearance") {

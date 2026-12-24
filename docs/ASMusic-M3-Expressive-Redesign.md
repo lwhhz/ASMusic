@@ -300,3 +300,13 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 长按不改变进度条高度：迷你栏第三层仅做透明度隐藏、第二层进度始终 `matchParentSize` 铺满 80dp 正常栏高；长按 scrub 不缩放、不加高。新增单测断言长按前后迷你栏高度一致。
 - 自动化：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（57 项，0 失败）、`:androidApp:assembleExpressiveDebug` 通过。
 - 真机走查（`e91fb0f`）：UI 层级实测迷你播放器 `[56,2514][1384,2794]`、悬浮导航栏 `[56,2822][1384,3102]`，宽度均 1328px、高度均 280px（80dp），左右边界完全对齐；长按迷你栏第三层隐藏、第二层仍为 80dp 高，气泡为正方形主题色等比 MaterialShape（`1:46 / 总长 2:30`），拖动后位置跟随、形状不形变；播放页播放暂停胶囊长按同样显示主题色等比气泡（`1:01 / 总长 2:30`）。截图：`r10-home.png`、`r10-longpress.png`、`r10-longpress-drag.png`、`r10-player.png`、`r10-cap.png`、`r10-capdrag.png`。
+
+### 9.14 第九轮补充二：真浮动底栏、播放页气泡不占布局与 1:1 描边气泡
+
+回退点：上一提交 `92b8dda`；第九轮基线备份 `backup/expressive-pre-round9-20261224`（`c3e8b39`）保持不动。
+
+- 去掉底部大底：手机布局由 `Column { AppContent(weight); Mini; Nav }` 改为 `Box { AppContent(fillMaxSize); Column(Alignment.BottomCenter) { Mini; Nav } }`，页面内容真正铺满并滚动到悬浮播放器/底栏下方，圆角外侧、两栏之间与列表底部均可透出内容；宽屏仍保留原侧栏/底栏分离布局。新增 `design/ExpressiveLayout.kt` 的 `LocalBottomOverlayInset`，手机布局按实际悬浮占用（迷你栏 `88dp`、导航栏 `92dp`）注入，首页/发现/音乐库/我的/搜索/详情/设置/账号/统计/自检的列表 `contentPadding.bottom` 叠加该值，保证最后一条内容可完整滚出悬浮栏上方。
+- 播放页气泡不再挤压布局：`PlaybackCapsule` 的 `SeekCapsule` 改为 `reserveBubbleSpace = false`，根高度从 `112+10+72=194dp` 恢复为胶囊自身 `72dp`；气泡从胶囊上方向外绘制并允许盖住歌手/专辑控件与文字，长按前后封面、翻页控件与底栏位置不变。
+- 两侧气泡统一 1:1 与主题色描边：`ScrubTimeBubble` 增加 `wrapContentHeight(unbounded = true, align = Alignment.Top)`，避免父级固定高度（迷你栏 80dp、播放页胶囊 72dp）把 112dp 方形画布纵向压扁——此前迷你栏气泡因此实际渲染为 112×80dp 的拉伸形状；现在迷你栏与播放页气泡均以完整 112×112dp 正方形测量。两个气泡共享 2dp 描边：亮色主题为 `lerp(primary, onPrimary, 0.36)` 的亮主题色，暗色主题为 `primary`。
+- 自动化：更新测试滚动点击辅助方法在 `performScrollTo` 后走语义点击，避免列表最后一行在视口底部被悬浮栏挡住时测试误触；`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（57 项，0 失败）、`:androidApp:assembleExpressiveDebug` 通过。
+- 真机走查（`e91fb0f`）：首页卡片与热门封面真实滚动/显示在悬浮迷你栏与导航栏下方，圆角外及两栏间可见内容；迷你栏静止长按后第二层仍为 80dp 高，气泡洪泛填充测得 `372×372px`（含 2dp 描边后 `386×386px`，比例 1.0）并带亮主题色描边；播放页长按前后布局位置一致，气泡正方形带描边浮在胶囊上方并盖住歌手/专辑控件。截图：`r11-home.png`、`r11-longpress2.png`、`r11-player.png`、`r11-cap.png`。

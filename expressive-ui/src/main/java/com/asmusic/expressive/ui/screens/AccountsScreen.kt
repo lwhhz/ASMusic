@@ -47,6 +47,7 @@ import com.asmusic.expressive.ui.components.LoadingBlock
 import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.design.AppSpacing
 import com.asmusic.expressive.ui.design.ExpressiveShapes
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.design.toExpressiveShape
 import com.asmusic.expressive.ui.port.AccountUi
 import com.asmusic.expressive.ui.port.AccountsPort
@@ -83,7 +84,13 @@ fun AccountsScreen(
         DetailTopBar(title = "账号与登录", onBack = controller::back)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+            contentPadding =
+                PaddingValues(
+                    start = AppSpacing.md,
+                    end = AppSpacing.md,
+                    top = AppSpacing.xs,
+                    bottom = AppSpacing.xs + LocalBottomOverlayInset.current,
+                ),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
         ) {
             item(key = "intro") {

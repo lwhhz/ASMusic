@@ -60,6 +60,7 @@ import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.components.TrackRow
 import com.asmusic.expressive.ui.design.AppSpacing
 import com.asmusic.expressive.ui.design.ExpressiveShapes
+import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
 import com.asmusic.expressive.ui.design.toExpressiveShape
 import com.asmusic.expressive.ui.port.SearchUiResult
 import kotlinx.coroutines.delay
@@ -170,7 +171,7 @@ fun SearchScreen(controller: AppController) {
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = AppSpacing.sm, bottom = 112.dp),
+            contentPadding = PaddingValues(top = AppSpacing.sm, bottom = 112.dp + LocalBottomOverlayInset.current),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
         ) {
             when {
