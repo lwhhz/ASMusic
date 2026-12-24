@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -255,14 +254,8 @@ fun ExpressivePlayButton(
     contentColor: Color = MaterialTheme.colorScheme.onPrimary,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
     val reduceMotion = LocalReduceMotion.current
-    val scale by
-        animateFloatAsState(
-            targetValue = if (pressed && !reduceMotion) 0.94f else 1f,
-            animationSpec = tween(if (reduceMotion) 0 else 120),
-            label = "play-press",
-        )
+    // Expressive fast spatial press response (0.96 with 0.6/800 spring); state layer stays Material.
     val shapeProgress by
         animateFloatAsState(
             targetValue = if (isPlaying) 1f else 0f,
@@ -277,7 +270,7 @@ fun ExpressivePlayButton(
     val shape = rememberMorphShape(shapeProgress, MaterialShapes.Circle, MaterialShapes.Cookie4Sided)
     Surface(
         onClick = onClick,
-        modifier = modifier.size(size).scale(scale).semantics { role = Role.Button },
+        modifier = modifier.size(size).expressivePressScale(interactionSource).semantics { role = Role.Button },
         shape = shape,
         color = containerColor,
         contentColor = contentColor,
@@ -316,13 +309,15 @@ fun ShapedIconButton(
     iconSize: Dp = 22.dp,
     enabled: Boolean = true,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.semantics(mergeDescendants = true) { role = Role.Button },
+        modifier = modifier.expressivePressScale(interactionSource, enabled).semantics(mergeDescendants = true) { role = Role.Button },
         shape = shape,
         color = containerColor,
         contentColor = contentColor,
+        interactionSource = interactionSource,
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(

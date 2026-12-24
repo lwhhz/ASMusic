@@ -204,6 +204,31 @@ data class PlaybackProgress(
     val durationMs: Long = 0L,
 )
 
+/** One ~30ms analysis window of the currently playing audio, normalised to 0..1 per band. */
+@Immutable
+data class AudioEnergyFrame(
+    val level: Float = 0f,
+    val bass: Float = 0f,
+    val mid: Float = 0f,
+    val treble: Float = 0f,
+    val timestampNanos: Long = 0L,
+) {
+    val isSilent: Boolean get() = level <= 0.01f
+}
+
+/**
+ * Read-only tap of decoded playback audio. Implementations must be cheap and allocation-free to
+ * call from the UI frame loop; the platform adapter publishes the latest window into a volatile
+ * snapshot, while previews/tests can leave the default silent implementation in place.
+ */
+fun interface AudioReactivePort {
+    fun sample(): AudioEnergyFrame
+
+    companion object {
+        val Silent: AudioReactivePort = AudioReactivePort { AudioEnergyFrame() }
+    }
+}
+
 enum class ThemeModeUi(
     val label: String,
 ) {
@@ -247,6 +272,8 @@ data class UiPreferences(
     val searchHistory: List<String> = emptyList(),
     /** Selected player artwork shape id; "auto" follows the per-track shape. */
     val playerCoverShape: String = "auto",
+    /** Remember the last lyrics presentation (false = normal, true = immersive). */
+    val lyricsImmersive: Boolean = false,
 )
 
 @Immutable
@@ -499,6 +526,8 @@ interface SettingsPort {
 
     fun setPlayerCoverShape(shapeId: String)
 
+    fun setLyricsImmersive(enabled: Boolean)
+
     fun setLyricFont(sizeSp: Float)
 
     fun setShowMiniLyrics(enabled: Boolean)
@@ -548,4 +577,5 @@ data class MusicPorts(
     val accounts: AccountsPort,
     val settings: SettingsPort,
     val artwork: ArtworkPort,
+    val audio: AudioReactivePort = AudioReactivePort.Silent,
 )

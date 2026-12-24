@@ -546,6 +546,10 @@ fun fakePorts(seed: FakeMusicState = FakeMusicState()): MusicPorts {
                 seed.preferences.value = seed.preferences.value.copy(playerCoverShape = shapeId)
             }
 
+            override fun setLyricsImmersive(enabled: Boolean) {
+                seed.preferences.value = seed.preferences.value.copy(lyricsImmersive = enabled)
+            }
+
             override fun setLyricFont(sizeSp: Float) {
                 seed.preferences.value = seed.preferences.value.copy(lyricFont = sizeSp)
             }

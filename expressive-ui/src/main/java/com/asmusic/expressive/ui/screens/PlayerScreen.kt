@@ -1,6 +1,6 @@
 package com.asmusic.expressive.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -90,6 +90,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -131,6 +132,7 @@ import com.asmusic.expressive.ui.port.CoverColorModeUi
 import com.asmusic.expressive.ui.port.LyricLineUi
 import com.asmusic.expressive.ui.port.LyricsUi
 import com.asmusic.expressive.ui.port.TrackUi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -195,9 +197,10 @@ private fun PlayerScreenContent(
     val surfaceColor = MaterialTheme.colorScheme.surface
     SideEffect { onSurfaceColorChange?.invoke(surfaceColor) }
     val lyricsLoad = rememberLoad("player-lyrics", track.key) { controller.ports.lyrics.lyrics(track) }
-    var lyricsFull by remember(track.key) { mutableStateOf(false) }
-    var amllFull by remember(track.key) { mutableStateOf(false) }
+    var lyricsOpen by remember(track.key) { mutableStateOf(false) }
     var shapePickerOpen by remember(track.key) { mutableStateOf(false) }
+    var commentsOpen by remember(track.key) { mutableStateOf(false) }
+    var sidePanelBackProgress by remember { mutableFloatStateOf(0f) }
     val reduceMotion = LocalReduceMotion.current
     // Swipe down from the top bar to collapse the player, matching the bottom-dock swipe-up open.
     val dismissScope = rememberCoroutineScope()
@@ -246,73 +249,51 @@ private fun PlayerScreenContent(
             )
         }
 
-    BackHandler {
-        when {
-            state.queueExpanded -> controller.setQueueExpanded(false)
-            amllFull -> amllFull = false
-            lyricsFull -> lyricsFull = false
-            shapePickerOpen -> shapePickerOpen = false
-            else -> controller.closePlayer()
-        }
-    }
-
-    if (amllFull) {
-        val amllDuration = state.progress.durationMs.takeIf { it > 0L } ?: track.durationMs
-        val amllPosition = state.progress.positionMs.coerceIn(0L, amllDuration.coerceAtLeast(0L))
-        val lines = (lyricsLoad as? LoadState.Success)?.value?.lines.orEmpty()
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            AmllImmersiveLyrics(
-                trackKey = track.key,
-                coverUrl = track.coverUrl,
-                lines = lines,
-                positionMs = amllPosition,
-                playing = player.isPlaying,
-                fontSizeSp = (prefs.lyricFont * 1.45f).coerceIn(24f, 56f),
-                maskProfanity = false,
-                resumeDelaySec = 1.5f,
-                reduceMotion = reduceMotion,
-                onSeek = { controller.ports.player.seekTo(it) },
-                modifier = Modifier.fillMaxSize(),
-            )
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.4f))
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { amllFull = false }) {
-                    Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "退出沉浸歌词",
-                        tint = Color.White,
-                    )
+    val overlayBlocksPlayerBack = lyricsOpen || state.queueExpanded || commentsOpen || shapePickerOpen
+    if (sheet != null) {
+        PredictiveBackHandler(enabled = !overlayBlocksPlayerBack) { events ->
+            try {
+                events.collect { event ->
+                    sheet.beginDrag()
+                    sheet.dragTo((1f - event.progress).coerceIn(0f, 1f))
                 }
-                Column(Modifier.weight(1f)) {
-                    Text("沉浸歌词", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    Text(
-                        track.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { controller.setQueueExpanded(true) }) {
-                    Icon(
-                        Icons.Rounded.QueueMusic,
-                        contentDescription = "播放队列",
-                        tint = Color.White,
-                    )
-                }
-            }
-            if (state.queueExpanded) {
-                QueueBottomSheet(controller = controller, state = state)
+                controller.closePlayer()
+            } catch (cancel: CancellationException) {
+                sheet.settle(1f, reduceMotion)
+                throw cancel
             }
         }
-        return
+    } else {
+        PredictiveBackHandler(
+            enabled =
+                state.playerExpanded &&
+                    !overlayBlocksPlayerBack &&
+                    !(dockSidePanel && state.queueExpanded),
+        ) { events ->
+            try {
+                events.collect { event ->
+                    sidePanelBackProgress = event.progress.coerceIn(0f, 1f)
+                }
+                controller.closePlayer()
+            } catch (cancel: CancellationException) {
+                sidePanelBackProgress = 0f
+                throw cancel
+            }
+        }
+        if (dockSidePanel && state.queueExpanded) {
+            PredictiveBackHandler(enabled = true) { events ->
+                try {
+                    events.collect { event ->
+                        sidePanelBackProgress = event.progress.coerceIn(0f, 1f)
+                    }
+                    sidePanelBackProgress = 0f
+                    controller.setQueueExpanded(false)
+                } catch (cancel: CancellationException) {
+                    sidePanelBackProgress = 0f
+                    throw cancel
+                }
+            }
+        }
     }
 
     // Docked side panels swap to the queue as a secondary view instead of covering the app with a sheet.
@@ -322,23 +303,6 @@ private fun PlayerScreenContent(
             state = state,
             onBack = { controller.setQueueExpanded(false) },
         )
-        return
-    }
-
-    if (lyricsFull) {
-        Box(Modifier.fillMaxSize()) {
-            FullLyricsView(
-                track = track,
-                lyricsLoad = lyricsLoad,
-                state = state,
-                controller = controller,
-                onClose = { lyricsFull = false },
-                onOpenImmersive = { amllFull = true },
-            )
-            if (state.queueExpanded) {
-                QueueBottomSheet(controller = controller, state = state)
-            }
-        }
         return
     }
 
@@ -365,7 +329,13 @@ private fun PlayerScreenContent(
         } else {
             1f
         }
-    val musicPulse = rememberMusicPulse(player.isPlaying, reduceMotion, track.key)
+    val musicPulse =
+        rememberMusicPulse(
+            isPlaying = player.isPlaying,
+            reduceMotion = reduceMotion,
+            trackKey = track.key,
+            audio = controller.ports.audio,
+        )
     val sharedSheetDragModifier =
         if (sheet != null) {
             Modifier.pointerInput(sheet, sheetTravelPx, reduceMotion) {
@@ -398,7 +368,6 @@ private fun PlayerScreenContent(
         } else {
             Modifier
         }
-    var commentsOpen by remember(track.key) { mutableStateOf(false) }
     val meteor = remember { CoverMeteorState() }
     LaunchedEffect(track.key) { meteor.reset() }
     val completeCoverLike = {
@@ -409,61 +378,108 @@ private fun PlayerScreenContent(
         }
     }
     val openComments = { commentsOpen = true }
-    val openLyrics = { lyricsFull = true }
+    val openLyrics = { lyricsOpen = true }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .then(sharedSheetDragModifier)
-            .graphicsLayer {
-                if (sheet == null) {
-                    val pull = dismissDrag + dismissOffset.value
-                    translationY = pull
-                    alpha = 1f - (pull / (dismissThresholdPx * 6f)).coerceIn(0f, 0.16f)
-                } else {
-                    translationY = 0f
-                    alpha = 1f
-                }
-            }.background(MaterialTheme.colorScheme.surface),
-    ) {
-        // Cover tint is scoped to the player only; other surfaces stay on the theme scheme.
+    Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(highlight.copy(alpha = 0.32f), Color.Transparent),
-                    ),
-                ),
-        )
-        CoverMeteorOverlay(state = meteor, modifier = Modifier.fillMaxSize())
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            val wide = maxWidth >= 720.dp
-            if (wide) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BoxWithConstraints(Modifier.weight(1.05f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        val artSize = minOf(maxWidth * 0.82f, maxHeight * 0.62f)
-                        PlayerArtwork(
-                            track = track,
-                            coverOption = coverShapeOption,
-                            breathScale = artworkBreathScale,
-                            pulse = musicPulse,
-                            size = artSize,
-                            meteor = meteor,
-                            onCompleteLike = completeCoverLike,
-                        )
+                .then(if (lyricsOpen) Modifier.clearAndSetSemantics {} else Modifier)
+                .then(sharedSheetDragModifier)
+                .graphicsLayer {
+                    if (sheet == null) {
+                        val pull = dismissDrag + dismissOffset.value
+                        translationX = if (dockSidePanel) size.width * sidePanelBackProgress else 0f
+                        translationY = pull
+                        alpha = 1f - (pull / (dismissThresholdPx * 6f)).coerceIn(0f, 0.16f)
+                    } else {
+                        translationY = 0f
+                        alpha = 1f
                     }
+                }.background(MaterialTheme.colorScheme.surface),
+        ) {
+            // Cover tint is scoped to the player only; other surfaces stay on the theme scheme.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(highlight.copy(alpha = 0.32f), Color.Transparent),
+                        ),
+                    ),
+            )
+            CoverMeteorOverlay(state = meteor, modifier = Modifier.fillMaxSize())
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                val wide = maxWidth >= 720.dp
+                if (wide) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BoxWithConstraints(Modifier.weight(1.05f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            val artSize = minOf(maxWidth * 0.82f, maxHeight * 0.62f)
+                            PlayerArtwork(
+                                track = track,
+                                coverOption = coverShapeOption,
+                                breathScale = artworkBreathScale,
+                                pulse = musicPulse,
+                                size = artSize,
+                                meteor = meteor,
+                                onCompleteLike = completeCoverLike,
+                            )
+                        }
+                        Column(
+                            modifier =
+                                Modifier
+                                    .weight(1.15f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 16.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            PlayerTopBar(
+                                isLiked = player.isLiked,
+                                shapeOption = coverShapeOption,
+                                onOpenShapePicker = { shapePickerOpen = true },
+                                onToggleLike = controller::toggleLike,
+                                onCollapse = controller::closePlayer,
+                                dragHandleModifier = if (sheet == null) dismissDragModifier else Modifier,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            PlayerStage(
+                                track = track,
+                                breathScale = artworkBreathScale,
+                                pulse = musicPulse,
+                                onPrevious = controller::previous,
+                                onNext = controller::next,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            PlaybackCapsule(
+                                isPlaying = player.isPlaying,
+                                positionMs = position,
+                                durationMs = duration,
+                                onTogglePlay = controller::togglePlay,
+                                onSeekFraction = controller::seekToFraction,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            PlayerBottomDock(
+                                controller = controller,
+                                state = state,
+                                track = track,
+                                lyricsLoad = lyricsLoad,
+                                onOpenComments = openComments,
+                                onOpenLyrics = openLyrics,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            )
+                        }
+                    }
+                } else {
                     Column(
-                        modifier =
-                            Modifier
-                                .weight(1.15f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 16.dp),
-                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         PlayerTopBar(
                             isLiked = player.isLiked,
@@ -474,7 +490,21 @@ private fun PlayerScreenContent(
                             dragHandleModifier = if (sheet == null) dismissDragModifier else Modifier,
                             modifier = Modifier.padding(horizontal = 12.dp),
                         )
-                        Spacer(Modifier.height(14.dp))
+                        BoxWithConstraints(
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val artSize = minOf(maxWidth - 8.dp, maxHeight * 0.94f, 340.dp)
+                            PlayerArtwork(
+                                track = track,
+                                coverOption = coverShapeOption,
+                                breathScale = artworkBreathScale,
+                                pulse = musicPulse,
+                                size = artSize,
+                                meteor = meteor,
+                                onCompleteLike = completeCoverLike,
+                            )
+                        }
                         PlayerStage(
                             track = track,
                             breathScale = artworkBreathScale,
@@ -483,14 +513,14 @@ private fun PlayerScreenContent(
                             onNext = controller::next,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         PlaybackCapsule(
                             isPlaying = player.isPlaying,
                             positionMs = position,
                             durationMs = duration,
                             onTogglePlay = controller::togglePlay,
                             onSeekFraction = controller::seekToFraction,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                         )
                         Spacer(Modifier.height(16.dp))
                         PlayerBottomDock(
@@ -500,94 +530,52 @@ private fun PlayerScreenContent(
                             lyricsLoad = lyricsLoad,
                             onOpenComments = openComments,
                             onOpenLyrics = openLyrics,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         )
+                        Spacer(Modifier.height(4.dp))
                     }
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    PlayerTopBar(
-                        isLiked = player.isLiked,
-                        shapeOption = coverShapeOption,
-                        onOpenShapePicker = { shapePickerOpen = true },
-                        onToggleLike = controller::toggleLike,
-                        onCollapse = controller::closePlayer,
-                        dragHandleModifier = if (sheet == null) dismissDragModifier else Modifier,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                    BoxWithConstraints(
-                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val artSize = minOf(maxWidth - 8.dp, maxHeight * 0.94f, 340.dp)
-                        PlayerArtwork(
-                            track = track,
-                            coverOption = coverShapeOption,
-                            breathScale = artworkBreathScale,
-                            pulse = musicPulse,
-                            size = artSize,
-                            meteor = meteor,
-                            onCompleteLike = completeCoverLike,
-                        )
-                    }
-                    PlayerStage(
-                        track = track,
-                        breathScale = artworkBreathScale,
-                        pulse = musicPulse,
-                        onPrevious = controller::previous,
-                        onNext = controller::next,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    PlaybackCapsule(
-                        isPlaying = player.isPlaying,
-                        positionMs = position,
-                        durationMs = duration,
-                        onTogglePlay = controller::togglePlay,
-                        onSeekFraction = controller::seekToFraction,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    PlayerBottomDock(
-                        controller = controller,
-                        state = state,
-                        track = track,
-                        lyricsLoad = lyricsLoad,
-                        onOpenComments = openComments,
-                        onOpenLyrics = openLyrics,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    )
-                    Spacer(Modifier.height(4.dp))
                 }
             }
+            if (state.queueExpanded) {
+                QueueBottomSheet(controller = controller, state = state)
+            }
+            if (commentsOpen) {
+                CommentsSheet(
+                    track = track,
+                    comments = controller.ports.comments,
+                    onDismiss = { commentsOpen = false },
+                    onLogin = {
+                        commentsOpen = false
+                        controller.push(AppRoute.Accounts)
+                    },
+                    onMessage = controller::showMessage,
+                )
+            }
+            if (shapePickerOpen) {
+                PlayerCoverShapeSheet(
+                    currentId = coverShapeOption.id,
+                    autoPolygon = ExpressiveShapes.trackCover(track.key),
+                    onSelect = { option ->
+                        controller.setPlayerCoverShape(option.id)
+                        shapePickerOpen = false
+                    },
+                    onDismiss = { shapePickerOpen = false },
+                )
+            }
         }
-        if (state.queueExpanded) {
-            QueueBottomSheet(controller = controller, state = state)
-        }
-        if (commentsOpen) {
-            CommentsSheet(
+        LyricsSlideHost(
+            open = lyricsOpen,
+            onClosed = { lyricsOpen = false },
+            reduceMotion = reduceMotion,
+            swipeBackEnabled = !state.queueExpanded && !commentsOpen && !shapePickerOpen,
+        ) { requestClose ->
+            LyricsPage(
                 track = track,
-                comments = controller.ports.comments,
-                onDismiss = { commentsOpen = false },
-                onLogin = {
-                    commentsOpen = false
-                    controller.push(AppRoute.Accounts)
-                },
-                onMessage = controller::showMessage,
-            )
-        }
-        if (shapePickerOpen) {
-            PlayerCoverShapeSheet(
-                currentId = coverShapeOption.id,
-                autoPolygon = ExpressiveShapes.trackCover(track.key),
-                onSelect = { option ->
-                    controller.setPlayerCoverShape(option.id)
-                    shapePickerOpen = false
-                },
-                onDismiss = { shapePickerOpen = false },
+                lyricsLoad = lyricsLoad,
+                state = state,
+                controller = controller,
+                onClose = requestClose,
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
@@ -712,10 +700,11 @@ private fun PlayerArtwork(
             contentDescription = "${track.title} 封面",
             modifier =
                 Modifier.fillMaxSize().graphicsLayer {
-                    val beat = pulse?.beatPulse ?: 0f
+                    val energy = pulse?.energy ?: 0f
+                    val onset = pulse?.onset ?: 0f
                     val scale =
                         breathScale *
-                            (1f + 0.02f * beat) *
+                            (1f + 0.012f * energy + 0.022f * onset) *
                             (1f + 0.12f * meteor.charge.value + 0.06f * meteor.punch.value)
                     scaleX = scale
                     scaleY = scale
@@ -729,12 +718,14 @@ private fun PlayerArtwork(
 private const val COVER_LIKE_CHARGE_SECONDS = 1.5f
 
 @Composable
-private fun ExpressiveSeekBar(
+internal fun ExpressiveSeekBar(
     fraction: Float,
     isPlaying: Boolean,
     enabled: Boolean,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    progressColor: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
 ) {
     var widthPx by remember { mutableIntStateOf(1) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
@@ -796,13 +787,16 @@ private fun ExpressiveSeekBar(
             LinearWavyProgressIndicator(
                 progress = { shown },
                 modifier = Modifier.fillMaxWidth(),
+                color = progressColor,
+                trackColor = trackColor,
                 amplitude = { 4f },
             )
         } else {
             LinearProgressIndicator(
                 progress = { shown },
                 modifier = Modifier.fillMaxWidth().height(4.dp),
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = progressColor,
+                trackColor = trackColor,
             )
         }
     }
@@ -1043,229 +1037,6 @@ private fun QueueContent(
                         }
                     },
                 )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun FullLyricsView(
-    track: TrackUi,
-    lyricsLoad: LoadState<LyricsUi>,
-    state: AppUiState,
-    controller: AppController,
-    onClose: () -> Unit,
-    onOpenImmersive: () -> Unit,
-) {
-    val prefs = state.preferences
-    val player = state.player
-    val duration = state.progress.durationMs.takeIf { it > 0L } ?: track.durationMs
-    val position = state.progress.positionMs.coerceIn(0L, duration.coerceAtLeast(0L))
-    val fraction = if (duration > 0L) position.toFloat() / duration else 0f
-    val lines = (lyricsLoad as? LoadState.Success)?.value?.lines ?: emptyList()
-    val currentLineIndex = LyricsIndex.currentLine(lines, position)
-    val listState = rememberLazyListState()
-    val reduceMotion = LocalReduceMotion.current
-
-    LaunchedEffect(currentLineIndex, lines.size) {
-        if (lines.isNotEmpty()) {
-            val target = currentLineIndex.coerceIn(0, lines.lastIndex)
-            if (reduceMotion) listState.scrollToItem(target) else listState.animateScrollToItem(target)
-        }
-    }
-
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "退出歌词页面")
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("歌词", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        track.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = onOpenImmersive, enabled = lines.isNotEmpty()) {
-                    Icon(
-                        Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("沉浸")
-                }
-                IconButton(onClick = { controller.setQueueExpanded(true) }) {
-                    Icon(Icons.Rounded.QueueMusic, contentDescription = "播放队列")
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (lyricsLoad) {
-                    LoadState.Loading -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingBlock("正在加载歌词") }
-                    }
-
-                    is LoadState.Failure -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            ErrorBlock(message = lyricsLoad.message, onRetry = controller::refresh)
-                        }
-                    }
-
-                    is LoadState.Success -> {
-                        if (lines.isEmpty()) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                EmptyBlock(
-                                    title = "暂无歌词",
-                                    body = lyricsLoad.value.message ?: "这首歌暂时没有可显示的歌词。",
-                                )
-                            }
-                        } else {
-                            BoxWithConstraints(Modifier.fillMaxSize()) {
-                                val verticalPadding = maxHeight * 0.32f
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(top = verticalPadding, bottom = verticalPadding),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    itemsIndexed(lines, key = { index, line -> "$index-${line.timeMs}" }) { index, line ->
-                                        val active = index == currentLineIndex
-                                        val karaoke = active && prefs.wordByWord && LyricsIndex.hasUsableWords(line)
-                                        val lineText: AnnotatedString =
-                                            if (karaoke) {
-                                                val reached = LyricsIndex.activeWordIndex(line, position)
-                                                val accent = MaterialTheme.colorScheme.primary
-                                                buildAnnotatedString {
-                                                    var cursor = 0
-                                                    line.words.forEachIndexed { wordIndex, word ->
-                                                        append(word.text)
-                                                        if (wordIndex <= reached) {
-                                                            addStyle(SpanStyle(color = accent), cursor, cursor + word.text.length)
-                                                        }
-                                                        cursor += word.text.length
-                                                    }
-                                                }
-                                            } else {
-                                                AnnotatedString(line.text.ifBlank { "···" })
-                                            }
-                                        val fontSize =
-                                            if (active) {
-                                                prefs.lyricFont.coerceIn(14f, 40f).sp
-                                            } else {
-                                                (prefs.lyricFont - 4f).coerceIn(13f, 34f).sp
-                                            }
-                                        Column(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable { controller.ports.player.seekTo(line.timeMs) }
-                                                    .padding(horizontal = 24.dp, vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
-                                            Text(
-                                                text = lineText,
-                                                fontSize = fontSize,
-                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                                color =
-                                                    when {
-                                                        active && karaoke -> {
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
-                                                        }
-
-                                                        active -> {
-                                                            MaterialTheme.colorScheme.primary
-                                                        }
-
-                                                        else -> {
-                                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                                        }
-                                                    },
-                                                textAlign = TextAlign.Center,
-                                                lineHeight = (fontSize.value * 1.35f).sp,
-                                            )
-                                            if (prefs.showTranslation && !line.translation.isNullOrBlank()) {
-                                                Spacer(Modifier.height(4.dp))
-                                                Text(
-                                                    text = line.translation,
-                                                    fontSize =
-                                                        if (active) {
-                                                            (prefs.lyricFont * 0.66f).coerceIn(12f, 26f).sp
-                                                        } else {
-                                                            (prefs.lyricFont * 0.58f).coerceIn(11f, 22f).sp
-                                                        },
-                                                    color =
-                                                        if (active) {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                                        },
-                                                    textAlign = TextAlign.Center,
-                                                    lineHeight = (prefs.lyricFont * 0.9f).sp,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        formatTime(position),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        formatTime(duration),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSeekBar(
-                    fraction = fraction,
-                    isPlaying = player.isPlaying,
-                    enabled = duration > 0L,
-                    onSeek = controller::seekToFraction,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ShapedIconButton(
-                        icon = Icons.Rounded.SkipPrevious,
-                        contentDescription = "上一首",
-                        onClick = controller::previous,
-                        modifier = Modifier.size(52.dp),
-                        shape = MaterialShapes.Cookie4Sided.toShape(),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        iconSize = 28.dp,
-                    )
-                    ExpressivePlayButton(isPlaying = player.isPlaying, onClick = controller::togglePlay, size = 64.dp)
-                    ShapedIconButton(
-                        icon = Icons.Rounded.SkipNext,
-                        contentDescription = "下一首",
-                        onClick = controller::next,
-                        modifier = Modifier.size(52.dp),
-                        shape = MaterialShapes.Cookie6Sided.toShape(),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        iconSize = 28.dp,
-                    )
-                }
             }
         }
     }

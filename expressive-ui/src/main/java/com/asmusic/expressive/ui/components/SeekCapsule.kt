@@ -2,6 +2,7 @@ package com.asmusic.expressive.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -105,6 +106,7 @@ fun SeekCapsule(
         } else {
             0f
         }
+    var pressed by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     val shownFraction = (if (scrubbing) scrubFraction else liveFraction).coerceIn(0f, 1f)
@@ -115,12 +117,18 @@ fun SeekCapsule(
     var capsuleWidthPx by remember { mutableIntStateOf(1) }
     val scale by
         animateFloatAsState(
-            targetValue = if (scrubbing && !reduceMotion) scrubScale else 1f,
+            targetValue =
+                when {
+                    scrubbing && !reduceMotion -> scrubScale
+                    pressed && !reduceMotion -> 0.96f
+                    else -> 1f
+                },
             animationSpec =
                 if (reduceMotion) {
-                    tween(0)
+                    snap()
                 } else {
-                    spring(dampingRatio = 0.66f, stiffness = 520f)
+                    // Expressive fast spatial spring for the press response.
+                    spring(dampingRatio = 0.6f, stiffness = 800f)
                 },
             label = "seek-capsule-scale",
         )
@@ -131,46 +139,52 @@ fun SeekCapsule(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startPosition = down.position
-                    var releasedBeforeLongPress = false
-                    var abandoned = false
-                    val timedOut =
-                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null) {
-                                    abandoned = true
-                                    break
+                    pressed = true
+                    try {
+                        var releasedBeforeLongPress = false
+                        var abandoned = false
+                        val timedOut =
+                            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null) {
+                                        abandoned = true
+                                        break
+                                    }
+                                    if (!change.pressed) {
+                                        // Consume the tap so an enclosing clickable dock does not also fire.
+                                        change.consume()
+                                        releasedBeforeLongPress = true
+                                        break
+                                    }
+                                    if ((change.position - startPosition).getDistance() > viewConfiguration.touchSlop) {
+                                        abandoned = true
+                                        break
+                                    }
                                 }
-                                if (!change.pressed) {
-                                    // Consume the tap so an enclosing clickable dock does not also fire.
+                                true
+                            } == null
+                        if (timedOut && !releasedBeforeLongPress && !abandoned) {
+                            if (latestDuration > 0L) {
+                                scrubbing = true
+                                scrubFraction = latestFraction
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     change.consume()
-                                    releasedBeforeLongPress = true
-                                    break
+                                    if (!change.pressed) break
+                                    scrubFraction = (change.position.x / capsuleWidthPx).coerceIn(0f, 1f)
                                 }
-                                if ((change.position - startPosition).getDistance() > viewConfiguration.touchSlop) {
-                                    abandoned = true
-                                    break
-                                }
+                                latestOnSeek(scrubFraction)
+                                scrubbing = false
                             }
-                            true
-                        } == null
-                    if (timedOut && !releasedBeforeLongPress && !abandoned) {
-                        if (latestDuration > 0L) {
-                            scrubbing = true
-                            scrubFraction = latestFraction
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                change.consume()
-                                if (!change.pressed) break
-                                scrubFraction = (change.position.x / capsuleWidthPx).coerceIn(0f, 1f)
-                            }
-                            latestOnSeek(scrubFraction)
-                            scrubbing = false
+                        } else if (releasedBeforeLongPress && !abandoned) {
+                            latestOnToggle()
                         }
-                    } else if (releasedBeforeLongPress && !abandoned) {
-                        latestOnToggle()
+                    } finally {
+                        pressed = false
+                        scrubbing = false
                     }
                 }
             }
@@ -262,6 +276,10 @@ fun SeekCapsule(
                     .then(semanticsModifier),
         ) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(shownFraction).background(playedColor))
+            // Material pressed state layer (content colour at 10%), clipped to the capsule shape.
+            if (pressed && !scrubbing) {
+                Box(Modifier.fillMaxSize().background(contentColor.copy(alpha = 0.10f)))
+            }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 if (showIcon) {
                     AnimatedVisibility(

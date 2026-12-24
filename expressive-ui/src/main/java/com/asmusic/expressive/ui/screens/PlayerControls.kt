@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,7 +45,6 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -89,8 +89,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmusic.expressive.ui.AppController
 import com.asmusic.expressive.ui.AppUiState
+import com.asmusic.expressive.ui.components.ExpressiveIconButton
 import com.asmusic.expressive.ui.components.SeekCapsule
 import com.asmusic.expressive.ui.components.ShapedIconButton
+import com.asmusic.expressive.ui.components.expressivePressScale
 import com.asmusic.expressive.ui.components.playModeIcon
 import com.asmusic.expressive.ui.design.ExpressiveShapes
 import com.asmusic.expressive.ui.design.LocalReduceMotion
@@ -114,7 +116,7 @@ internal fun PlayerTopBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     Box(modifier = modifier.fillMaxWidth().then(dragHandleModifier).height(48.dp)) {
-        IconButton(onClick = onCollapse, modifier = Modifier.align(Alignment.CenterStart).size(48.dp)) {
+        ExpressiveIconButton(onClick = onCollapse, modifier = Modifier.align(Alignment.CenterStart).size(48.dp)) {
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起播放页", modifier = Modifier.size(30.dp))
         }
         Column(
@@ -283,13 +285,16 @@ private fun GiantSkipButton(
     containerColor: Color,
     contentColor: Color,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         modifier =
             modifier
+                .expressivePressScale(interactionSource)
                 .graphicsLayer {
-                    val beat = pulse?.beatPulse ?: 0f
-                    val scale = breathScale * (1f + 0.02f * beat)
+                    val energy = pulse?.energy ?: 0f
+                    val onset = pulse?.onset ?: 0f
+                    val scale = breathScale * (1f + 0.012f * energy + 0.022f * onset)
                     scaleX = scale
                     scaleY = scale
                 }.semantics(mergeDescendants = true) { role = Role.Button },
@@ -298,6 +303,7 @@ private fun GiantSkipButton(
         contentColor = contentColor,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
+        interactionSource = interactionSource,
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
@@ -381,21 +387,21 @@ internal fun PlayerBottomDock(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onOpenComments, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    ExpressiveIconButton(onClick = onOpenComments, modifier = Modifier.weight(1f).fillMaxHeight()) {
                         Icon(
                             Icons.Rounded.ChatBubbleOutline,
                             contentDescription = "查看评论",
                             tint = toolbarContent,
                         )
                     }
-                    IconButton(onClick = onOpenLyrics, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    ExpressiveIconButton(onClick = onOpenLyrics, modifier = Modifier.weight(1f).fillMaxHeight()) {
                         Icon(
                             Icons.Rounded.Subtitles,
                             contentDescription = if (hasLyrics) "查看完整歌词" else lyricsMessage ?: "歌词",
                             tint = if (hasLyrics) toolbarContent else toolbarContent.copy(alpha = 0.58f),
                         )
                     }
-                    IconButton(
+                    ExpressiveIconButton(
                         onClick = {
                             controller.ports.library.download(listOf(track))
                             controller.showMessage("已把《${track.title}》加入下载队列")
@@ -413,7 +419,7 @@ internal fun PlayerBottomDock(
                             tint = toolbarContent,
                         )
                     }
-                    IconButton(
+                    ExpressiveIconButton(
                         onClick = {
                             val line = currentLyricLine(lyricsLoad, playerPositionForShare(state))
                             controller.ports.lyrics.sharePoster(track, line?.text, line?.translation)

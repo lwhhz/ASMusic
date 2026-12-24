@@ -1,6 +1,7 @@
 package com.asmusic.expressive.ui.design
 
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import com.asmusic.expressive.ui.port.AudioEnergyFrame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -15,35 +16,50 @@ import kotlin.random.Random
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 class MusicPulseAndSheetTest {
     @Test
-    fun beatEnvelopeStartsSilentRisesAndDecaysWithAlternatingAccent() {
-        assertEquals(0f, beatEnvelope(0f), 0.0001f)
-        val firstBeatPeak = beatEnvelope(0.045f)
-        val firstBeatTail = beatEnvelope(0.4f)
-        val secondBeatPeak = beatEnvelope(MUSIC_BEAT_PERIOD_SECONDS + 0.045f)
-
-        assertTrue("peak should be visible", firstBeatPeak > 0.2f)
-        assertTrue("later phase should decay", firstBeatTail < firstBeatPeak)
-        assertTrue("odd beats should be softer accents", secondBeatPeak < firstBeatPeak)
-        assertTrue("envelope stays normalised", beatEnvelope(0.02f) <= 1f)
-    }
-
-    @Test
-    fun musicPulseStateTracksPlaybackAndResetsCleanly() {
+    fun audioOnsetsDriveIrregularRipplesAndSilenceStaysStill() {
         val state = MusicPulseState()
         state.activate()
-        state.advance(0.03f)
-        state.advance(0.03f)
-        assertTrue(state.active)
-        assertTrue(state.beatClock > 0f)
-        assertTrue(state.beatPulse > 0f)
+        // Quiet ambient bed: never spawns decorative ripples without a musical onset.
+        repeat(40) { state.advance(1f / 30f, AudioEnergyFrame(level = 0.18f, bass = 0.15f, mid = 0.20f)) }
+        assertEquals(0, state.ripples.size)
+        assertEquals(0f, state.onset, 0.02f)
+
+        // Two differently-spaced loud hits followed by sustained quiet: count and timing are
+        // driven by the energy jumps, not a fixed beat clock.
+        state.advance(1f / 30f, AudioEnergyFrame(level = 0.88f, bass = 0.95f, mid = 0.62f))
+        val firstCount = state.ripples.size
+        assertTrue("first hit should emit a ripple", firstCount >= 1)
+        val first = state.ripples.last()
+        assertTrue(first.strength > 0.34f)
+        assertEquals(0, first.band)
+
+        repeat(4) { state.advance(1f / 30f, AudioEnergyFrame(level = 0.24f, bass = 0.20f, mid = 0.24f)) }
+        state.advance(0.16f, AudioEnergyFrame(level = 0.82f, bass = 0.30f, mid = 0.92f, treble = 0.85f))
+        state.advance(1f / 30f, AudioEnergyFrame(level = 0.82f, bass = 0.30f, mid = 0.92f, treble = 0.85f))
+        assertTrue("second hit should emit another ripple", state.ripples.size > firstCount)
+        assertTrue("mid/vocal hit is tagged differently", state.ripples.last().band != 0)
+        assertTrue("no ripple aligns to a fixed timer", state.ripples.last().bornAt - first.bornAt > 0.15f)
 
         state.deactivate()
         assertFalse(state.active)
-        assertEquals(0f, state.beatPulse, 0.0001f)
+        assertTrue(state.ripples.isEmpty())
+        assertEquals(0f, state.energy, 0.0001f)
+    }
 
-        state.reset()
-        assertEquals(0f, state.beatClock, 0.0001f)
-        assertEquals(0f, state.beatPulse, 0.0001f)
+    @Test
+    fun audioEnergySmoothsAndDecaysToZeroWhenPaused() {
+        val state = MusicPulseState()
+        state.activate()
+        state.advance(1f / 30f, AudioEnergyFrame(level = 0.9f, bass = 0.8f, mid = 0.5f, treble = 0.6f))
+        state.advance(1f / 30f, AudioEnergyFrame(level = 0.9f, bass = 0.8f, mid = 0.5f, treble = 0.6f))
+        val heldEnergy = state.energy
+        val heldBass = state.bass
+        assertTrue(heldEnergy > 0f)
+        assertTrue(heldBass > 0f)
+        repeat(3) { state.advance(1f / 30f, AudioEnergyFrame()) }
+        assertTrue("silence should lower energy", state.energy < heldEnergy)
+        state.deactivate()
+        assertEquals(0f, state.bass, 0.0001f)
     }
 
     @Test

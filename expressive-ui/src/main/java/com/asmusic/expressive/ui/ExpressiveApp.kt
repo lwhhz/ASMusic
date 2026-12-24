@@ -6,13 +6,18 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -65,9 +71,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,19 +86,29 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.asmusic.expressive.ui.components.CoverArt
 import com.asmusic.expressive.ui.components.ExpressivePlayButton
 import com.asmusic.expressive.ui.components.MiniLyricTicker
-import com.asmusic.expressive.ui.components.SeekCapsule
 import com.asmusic.expressive.ui.components.ShapedIconButton
 import com.asmusic.expressive.ui.components.ShapedPanel
 import com.asmusic.expressive.ui.design.ExpressiveShapes
@@ -123,9 +141,12 @@ import com.asmusic.expressive.ui.screens.SearchScreen
 import com.asmusic.expressive.ui.screens.SelfCheckScreen
 import com.asmusic.expressive.ui.screens.SettingsScreen
 import com.asmusic.expressive.ui.screens.StatsScreen
+import com.asmusic.expressive.ui.screens.formatTime
 import com.asmusic.expressive.ui.screens.rememberLoad
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 /**
  * Entry point of the Expressive front end. It only knows the [MusicPorts] contract and never imports
@@ -521,37 +542,10 @@ private fun MiniPlayerBar(
             }
     val sharedSheetDragModifier =
         if (sheet != null) {
-            Modifier
-                .graphicsLayer {
-                    val p = sheet.progress.coerceIn(0f, 1f)
-                    alpha = (1f - p / 0.16f).coerceIn(0f, 1f)
-                }.pointerInput(sheet, sheetTravelPx, reduceMotion) {
-                    detectVerticalDragGestures(
-                        onDragStart = { sheet.beginDrag() },
-                        onVerticalDrag = { change, dragAmount ->
-                            val travel = sheetTravelPx.coerceAtLeast(1f)
-                            val next = (sheet.progress - dragAmount / travel).coerceIn(0f, 1f)
-                            if (next > sheet.progress || sheet.progress > 0f) {
-                                change.consume()
-                                sheet.dragTo(next)
-                            }
-                        },
-                        onDragEnd = {
-                            if (sheet.progress >= 0.24f) {
-                                controller.openPlayer()
-                            } else {
-                                sheet.settle(0f, reduceMotion)
-                            }
-                        },
-                        onDragCancel = {
-                            if (sheet.progress >= 0.24f) {
-                                controller.openPlayer()
-                            } else {
-                                sheet.settle(0f, reduceMotion)
-                            }
-                        },
-                    )
-                }
+            Modifier.graphicsLayer {
+                val p = sheet.progress.coerceIn(0f, 1f)
+                alpha = (1f - p / 0.16f).coerceIn(0f, 1f)
+            }
         } else {
             wideDragUpModifier
         }
@@ -584,162 +578,351 @@ private fun MiniPlayerBar(
         if (darkTheme) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary
     val playContent =
         if (darkTheme) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
-    val playedColor = lerp(barColor, onBar, 0.28f)
+    val playedColor = lerp(barColor, onBar, 0.24f)
     val boundsModifier =
         if (onBarBounds != null) {
             Modifier.onGloballyPositioned { onBarBounds(it.boundsInRoot()) }
         } else {
             Modifier
         }
+    val liveFraction =
+        if (duration > 0L) {
+            state.progress.positionMs
+                .coerceIn(0L, duration)
+                .toFloat() / duration
+        } else {
+            0f
+        }
+    var scrubbing by remember(track.key) { mutableStateOf(false) }
+    var scrubFraction by remember(track.key) { mutableFloatStateOf(0f) }
+    var barWidthPx by remember { mutableIntStateOf(1) }
+    val shownFraction = (if (scrubbing) scrubFraction else liveFraction).coerceIn(0f, 1f)
+    val fillFraction by
+        animateFloatAsState(
+            targetValue = shownFraction,
+            animationSpec =
+                if (scrubbing || reduceMotion) {
+                    tween(0)
+                } else {
+                    spring(dampingRatio = 1f, stiffness = 120f)
+                },
+            label = "mini-progress-fill",
+        )
+    val layerThreeAlpha by
+        animateFloatAsState(
+            targetValue = if (scrubbing) 0f else 1f,
+            animationSpec = tween(if (reduceMotion) 0 else 110),
+            label = "mini-layer3-alpha",
+        )
+    val latestFraction = rememberUpdatedState(liveFraction)
+    val latestDuration = rememberUpdatedState(duration)
+    val latestSheet = rememberUpdatedState(sheet)
+    val latestTravel = rememberUpdatedState(sheetTravelPx)
+    val latestOnSeek = rememberUpdatedState<(Float) -> Unit> { controller.seekToFraction(it) }
+    val latestOpenPlayer = rememberUpdatedState<() -> Unit> { controller.openPlayer() }
+    val haptic = LocalHapticFeedback.current
+    val barDensity = LocalDensity.current
+    val bubbleWidth = 148.dp
+    val bubbleHeight = 46.dp
+    val bubbleGap = 12.dp
+    val barGestureModifier =
+        Modifier
+            .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(sheet, sheetTravelPx, reduceMotion) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var handledBySheet = false
+                    var releasedEarly = false
+                    var releasedConsumed = false
+                    var abandoned = false
+                    val timedOut =
+                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    abandoned = true
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    releasedEarly = true
+                                    releasedConsumed = change.isConsumed
+                                    break
+                                }
+                                val dx = change.position.x - down.position.x
+                                val dy = change.position.y - down.position.y
+                                val activeSheet = latestSheet.value
+                                if (activeSheet != null &&
+                                    abs(dy) > viewConfiguration.touchSlop &&
+                                    abs(dy) > abs(dx)
+                                ) {
+                                    handledBySheet = true
+                                    change.consume()
+                                    activeSheet.beginDrag()
+                                    var lastY = change.position.y
+                                    while (true) {
+                                        val dragEvent = awaitPointerEvent()
+                                        val dragChange = dragEvent.changes.firstOrNull { it.id == down.id } ?: break
+                                        val deltaY = dragChange.position.y - lastY
+                                        lastY = dragChange.position.y
+                                        val travel = latestTravel.value.coerceAtLeast(1f)
+                                        val next = (activeSheet.progress - deltaY / travel).coerceIn(0f, 1f)
+                                        if (next > activeSheet.progress || activeSheet.progress > 0f) {
+                                            dragChange.consume()
+                                            activeSheet.dragTo(next)
+                                        }
+                                        if (!dragChange.pressed) break
+                                    }
+                                    if (activeSheet.progress >= 0.24f) {
+                                        latestOpenPlayer.value()
+                                    } else {
+                                        activeSheet.settle(0f, reduceMotion)
+                                    }
+                                    break
+                                }
+                                if (abs(dx) > viewConfiguration.touchSlop || abs(dy) > viewConfiguration.touchSlop) {
+                                    abandoned = true
+                                    break
+                                }
+                            }
+                            true
+                        } == null
+                    when {
+                        timedOut && !handledBySheet && !releasedEarly && !abandoned -> {
+                            if (latestDuration.value > 0L) {
+                                val baseFraction = latestFraction.value
+                                val dragOriginX = down.position.x
+                                scrubbing = true
+                                scrubFraction = baseFraction
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) break
+                                    scrubFraction =
+                                        (baseFraction + (change.position.x - dragOriginX) / barWidthPx)
+                                            .coerceIn(0f, 1f)
+                                }
+                                latestOnSeek.value(scrubFraction)
+                                scrubbing = false
+                            }
+                        }
+
+                        releasedEarly && !handledBySheet && !abandoned && !releasedConsumed -> {
+                            latestOpenPlayer.value()
+                        }
+                    }
+                }
+            }
+    val barSemanticsModifier =
+        Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "迷你播放器"
+            role = Role.Button
+            progressBarRangeInfo = ProgressBarRangeInfo(shownFraction, 0f..1f)
+            onClick(label = "打开播放页") {
+                controller.openPlayer()
+                true
+            }
+            customActions =
+                listOf(
+                    CustomAccessibilityAction("快进百分之十") {
+                        if (duration > 0L) {
+                            controller.seekToFraction((liveFraction + 0.1f).coerceIn(0f, 1f))
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    CustomAccessibilityAction("快退百分之十") {
+                        if (duration > 0L) {
+                            controller.seekToFraction((liveFraction - 0.1f).coerceIn(0f, 1f))
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                )
+        }
+    val layerThreeSemantics = if (scrubbing) Modifier.clearAndSetSemantics {} else Modifier
     ShapedPanel(
-        onClick = controller::openPlayer,
-        modifier = modifier.then(boundsModifier).then(sharedSheetDragModifier).fillMaxWidth(),
+        modifier =
+            modifier
+                .then(boundsModifier)
+                .then(sharedSheetDragModifier)
+                .then(barGestureModifier)
+                .then(barSemanticsModifier)
+                .fillMaxWidth(),
         shape = barShape,
         color = barColor,
         contentColor = onBar,
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wideBar = maxWidth >= 560.dp
-            Column(Modifier.fillMaxWidth()) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = if (wideBar) 8.dp else 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CoverArt(
-                        url = track.coverUrl,
-                        contentDescription = null,
-                        modifier = Modifier.size(if (wideBar) 46.dp else 44.dp),
-                        shape = trackCoverShape,
-                        edgeDp = 256,
+            val bubbleX =
+                (maxWidth * shownFraction - bubbleWidth / 2f).coerceIn(
+                    0.dp,
+                    (maxWidth - bubbleWidth).coerceAtLeast(0.dp),
+                )
+            val bubbleOffset =
+                with(barDensity) {
+                    IntOffset(
+                        bubbleX.roundToPx(),
+                        -(bubbleHeight + bubbleGap).roundToPx(),
                     )
-                    Spacer(Modifier.width(if (wideBar) 10.dp else 8.dp))
-                    if (wideBar) {
-                        Column(Modifier.widthIn(max = 220.dp)) {
-                            MiniTrackTitleRow(
-                                title = track.title,
-                                playing = state.player.isPlaying,
-                                glyphColor = onBar,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = artist,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = onBar.copy(alpha = 0.72f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (showMiniLyrics) {
-                            Spacer(Modifier.width(16.dp))
-                            MiniLyricTicker(
-                                line = currentLine,
-                                fallback = fallbackLyric,
-                                showTranslation = prefs.showTranslation,
-                                alignEnd = true,
-                                modifier = Modifier.weight(1f).heightIn(min = 38.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
+                }
+            // Layer 2: played progress fills the entire dock shape and is clipped to that same shape.
+            Box(Modifier.matchParentSize().clip(barShape)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fillFraction).background(playedColor))
+            }
+            // Layer 3: artwork, metadata, lyrics and controls; hidden while scrubbing.
+            Box(Modifier.fillMaxWidth().graphicsLayer { alpha = layerThreeAlpha }.then(layerThreeSemantics)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoverArt(
+                            url = track.coverUrl,
+                            contentDescription = null,
+                            modifier = Modifier.size(if (wideBar) 46.dp else 44.dp),
+                            shape = trackCoverShape,
+                            edgeDp = 256,
+                        )
+                        Spacer(Modifier.width(if (wideBar) 10.dp else 8.dp))
+                        if (wideBar) {
+                            Column(Modifier.widthIn(max = 220.dp)) {
+                                MiniTrackTitleRow(
+                                    title = track.title,
+                                    playing = state.player.isPlaying,
+                                    glyphColor = onBar,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = artist,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = onBar.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (showMiniLyrics) {
+                                Spacer(Modifier.width(16.dp))
+                                MiniLyricTicker(
+                                    line = currentLine,
+                                    fallback = fallbackLyric,
+                                    showTranslation = prefs.showTranslation,
+                                    alignEnd = true,
+                                    modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                         } else {
-                            Spacer(Modifier.weight(1f))
+                            // Compact dock: lyrics live in the open span between the title block and
+                            // the control group, right-aligned against the controls rather than
+                            // stacking under the title.
+                            Column(Modifier.widthIn(max = 112.dp)) {
+                                MiniTrackTitleRow(
+                                    title = track.title,
+                                    playing = state.player.isPlaying,
+                                    glyphColor = onBar,
+                                    showGlyph = false,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = artist,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = onBar.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (showMiniLyrics) {
+                                Spacer(Modifier.width(8.dp))
+                                MiniLyricTicker(
+                                    line = currentLine,
+                                    fallback = fallbackLyric,
+                                    showTranslation = prefs.showTranslation,
+                                    alignEnd = true,
+                                    modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.width(6.dp))
                         }
-                    } else {
-                        // Compact dock: lyrics live in the open span between the title block and
-                        // the control group, right-aligned against the controls rather than
-                        // stacking under the title.
-                        Column(Modifier.widthIn(max = 112.dp)) {
-                            MiniTrackTitleRow(
-                                title = track.title,
-                                playing = state.player.isPlaying,
-                                glyphColor = onBar,
-                                showGlyph = false,
+                        // Controls group: previous / play-pause / next, always kept together.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val sideSize = if (wideBar) 44.dp else 40.dp
+                            val sideIcon = if (wideBar) 24.dp else 22.dp
+                            val gap = if (wideBar) 4.dp else 2.dp
+                            ShapedIconButton(
+                                icon = Icons.Rounded.SkipPrevious,
+                                contentDescription = "上一首",
+                                onClick = controller::previous,
+                                modifier = Modifier.size(sideSize),
+                                shape = MaterialShapes.Cookie6Sided.toShape(),
+                                containerColor = onBar.copy(alpha = 0.14f),
+                                contentColor = onBar,
+                                iconSize = sideIcon,
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = artist,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = onBar.copy(alpha = 0.72f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Spacer(Modifier.width(gap))
+                            ExpressivePlayButton(
+                                isPlaying = state.player.isPlaying,
+                                onClick = controller::togglePlay,
+                                size = if (wideBar) 48.dp else 44.dp,
+                                containerColor = playContainer,
+                                contentColor = playContent,
+                            )
+                            Spacer(Modifier.width(gap))
+                            ShapedIconButton(
+                                icon = Icons.Rounded.SkipNext,
+                                contentDescription = "下一首",
+                                onClick = controller::next,
+                                modifier = Modifier.size(sideSize),
+                                shape = MaterialShapes.Cookie4Sided.toShape(),
+                                containerColor = onBar.copy(alpha = 0.14f),
+                                contentColor = onBar,
+                                iconSize = sideIcon,
                             )
                         }
-                        if (showMiniLyrics) {
-                            Spacer(Modifier.width(8.dp))
-                            MiniLyricTicker(
-                                line = currentLine,
-                                fallback = fallbackLyric,
-                                showTranslation = prefs.showTranslation,
-                                alignEnd = true,
-                                modifier = Modifier.weight(1f).heightIn(min = 38.dp),
-                            )
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
-                        Spacer(Modifier.width(6.dp))
                     }
-                    // Controls group: previous / play-pause / next, always kept together.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val sideSize = if (wideBar) 44.dp else 40.dp
-                        val sideIcon = if (wideBar) 24.dp else 22.dp
-                        val gap = if (wideBar) 4.dp else 2.dp
-                        ShapedIconButton(
-                            icon = Icons.Rounded.SkipPrevious,
-                            contentDescription = "上一首",
-                            onClick = controller::previous,
-                            modifier = Modifier.size(sideSize),
-                            shape = MaterialShapes.Cookie6Sided.toShape(),
-                            containerColor = onBar.copy(alpha = 0.14f),
-                            contentColor = onBar,
-                            iconSize = sideIcon,
-                        )
-                        Spacer(Modifier.width(gap))
-                        ExpressivePlayButton(
-                            isPlaying = state.player.isPlaying,
-                            onClick = controller::togglePlay,
-                            size = if (wideBar) 48.dp else 44.dp,
-                            containerColor = playContainer,
-                            contentColor = playContent,
-                        )
-                        Spacer(Modifier.width(gap))
-                        ShapedIconButton(
-                            icon = Icons.Rounded.SkipNext,
-                            contentDescription = "下一首",
-                            onClick = controller::next,
-                            modifier = Modifier.size(sideSize),
-                            shape = MaterialShapes.Cookie4Sided.toShape(),
-                            containerColor = onBar.copy(alpha = 0.14f),
-                            contentColor = onBar,
-                            iconSize = sideIcon,
+                }
+            }
+            // Long-press bubble: larger than the old capsule bubble and floats outside the dock.
+            AnimatedVisibility(
+                visible = scrubbing,
+                modifier = Modifier.align(Alignment.TopStart).offset { bubbleOffset },
+                enter =
+                    fadeIn(tween(if (reduceMotion) 0 else 120)) +
+                        scaleIn(tween(if (reduceMotion) 0 else 150), initialScale = 0.86f),
+                exit =
+                    fadeOut(tween(if (reduceMotion) 0 else 90)) +
+                        scaleOut(tween(if (reduceMotion) 0 else 110), targetScale = 0.9f),
+            ) {
+                Surface(
+                    modifier = Modifier.width(bubbleWidth).height(bubbleHeight),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 2.dp,
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val shownPosition = (duration * shownFraction).toLong()
+                        Text(
+                            text = "${formatTime(shownPosition)} / ${formatTime(duration)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
                         )
                     }
                 }
-                SeekCapsule(
-                    isPlaying = state.player.isPlaying,
-                    positionMs = state.progress.positionMs,
-                    durationMs = duration,
-                    onTogglePlay = controller::togglePlay,
-                    onSeekFraction = controller::seekToFraction,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .padding(top = 2.dp, bottom = if (wideBar) 8.dp else 6.dp),
-                    capsuleHeight = 24.dp,
-                    shape = RoundedCornerShape(percent = 50),
-                    baseColor = barColor,
-                    playedColor = playedColor,
-                    contentColor = onBar,
-                    showIcon = false,
-                    scrubScale = 1.08f,
-                    handleHeightFraction = 0.58f,
-                    bubbleWidth = 118.dp,
-                    bubbleHeight = 30.dp,
-                    bubbleGap = 6.dp,
-                    reserveBubbleSpace = false,
-                    semanticsDescription = "播放进度",
-                )
             }
         }
     }

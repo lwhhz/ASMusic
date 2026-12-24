@@ -143,6 +143,10 @@ class AppController(
     fun setPlayerCoverShape(shapeId: String) {
         ports.settings.setPlayerCoverShape(shapeId)
     }
+
+    fun setLyricsImmersive(enabled: Boolean) {
+        ports.settings.setLyricsImmersive(enabled)
+    }
     // endregion
 
     // region Playback

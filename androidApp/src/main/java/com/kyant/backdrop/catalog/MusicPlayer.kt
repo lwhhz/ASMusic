@@ -23,7 +23,10 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.kyant.backdrop.catalog.appstore.music.CacheEvictionPolicy
@@ -31,6 +34,24 @@ import com.kyant.backdrop.catalog.appstore.music.MusicState
 import com.kyant.backdrop.catalog.appstore.music.Song
 import com.kyant.backdrop.catalog.appstore.music.SongStorageInfo
 import java.io.File
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private class AudioTapRenderersFactory(
+    context: Context,
+    private val analyzer: LegacyAudioAnalyzer,
+) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink =
+        DefaultAudioSink
+            .Builder(context)
+            .setAudioProcessors(arrayOf(analyzer))
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .build()
+}
 
 /** Real playback via Media3/ExoPlayer + a 200ms position ticker for the lyric cards. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -82,6 +103,9 @@ class MusicPlayer(
             cacheDataSourceFactory,
             localDataSourceFactory,
         )
+    /** Latest decoded-audio energy window; Expressive visuals poll this without extra permissions. */
+    val audioAnalyzer = LegacyAudioAnalyzer()
+
     private val playbackAudioAttributes =
         AudioAttributes
             .Builder()
@@ -90,7 +114,7 @@ class MusicPlayer(
             .build()
     private val player =
         ExoPlayer
-            .Builder(context)
+            .Builder(context, AudioTapRenderersFactory(context, audioAnalyzer))
             .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory))
             // Let ExoPlayer request/abandon audio focus and pause when headphones or Bluetooth disconnect.
             .setAudioAttributes(playbackAudioAttributes, /* handleAudioFocus = */ true)

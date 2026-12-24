@@ -16,12 +16,10 @@ import androidx.compose.ui.unit.dp
 import com.asmusic.expressive.ui.design.MusicPulseState
 import kotlin.math.pow
 
-private const val RIPPLE_RING_COUNT = 3
-private const val RIPPLE_LIFE_SECONDS = 1.5f
-
 /**
- * Theme-colored ripples that follow the cover's own silhouette and expand outward on each beat.
- * The canvas shares the cover's bounds so the path is derived from the exact same [Shape].
+ * Theme-colored ripples that follow the cover's silhouette. Each ring is tied to an audio onset
+ * emitted by [MusicPulseState]: loud hits spawn larger, brighter, longer-lived ripples; quiet
+ * passages stay still instead of pulsing on a fixed beat.
  */
 @Composable
 internal fun CoverRipple(
@@ -33,26 +31,32 @@ internal fun CoverRipple(
     val primary = scheme.primary
     val tertiary = scheme.tertiary
     Canvas(modifier = modifier) {
-        if (pulse == null || !pulse.active) return@Canvas
-        val clock = pulse.beatClock
-        if (clock <= 0f) return@Canvas
+        val state = pulse ?: return@Canvas
+        if (!state.active) return@Canvas
+        val clock = state.clockSeconds
+        val ripples = state.ripples
+        if (ripples.isEmpty()) return@Canvas
         val outline = shape.createOutline(size, layoutDirection, this)
         val path = Path().apply { addOutline(outline) }
         val center = Offset(size.width / 2f, size.height / 2f)
-        val stroke = 2.6.dp.toPx()
-        for (index in 0 until RIPPLE_RING_COUNT) {
-            val phase =
-                ((clock / RIPPLE_LIFE_SECONDS) + index / RIPPLE_RING_COUNT.toFloat()) % 1f
+        val baseStroke = 2.4.dp.toPx()
+        for (ripple in ripples) {
+            val age = clock - ripple.bornAt
+            val phase = (age / ripple.lifetime).coerceIn(0f, 1f)
+            if (age < 0f || phase >= 1f) continue
             val eased = 1f - (1f - phase) * (1f - phase)
-            val scale = 1.015f + (1.56f - 1.015f) * eased
-            val alpha = ((1f - phase).pow(1.35f) * 0.58f).coerceIn(0f, 1f)
-            if (alpha <= 0.01f) continue
+            val maxScale = 1.28f + 0.30f * ripple.strength
+            val scale = 1.015f + (maxScale - 1.015f) * eased
+            val alpha =
+                ((1f - phase).pow(1.4f) * (0.30f + 0.42f * ripple.strength)).coerceIn(0f, 0.76f)
+            if (alpha <= 0.008f) continue
             val color =
-                if (index % 2 == 0) {
-                    primary.copy(alpha = alpha)
-                } else {
-                    tertiary.copy(alpha = alpha * 0.86f)
+                when (ripple.band) {
+                    0 -> primary.copy(alpha = alpha)
+                    1 -> tertiary.copy(alpha = alpha * 0.9f)
+                    else -> tertiary.copy(alpha = alpha * 0.78f)
                 }
+            val stroke = baseStroke * (0.72f + 0.55f * ripple.strength)
             withTransform({ scale(scaleX = scale, scaleY = scale, pivot = center) }) {
                 drawPath(
                     path = path,

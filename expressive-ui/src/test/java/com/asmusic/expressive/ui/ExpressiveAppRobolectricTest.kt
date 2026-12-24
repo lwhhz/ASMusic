@@ -482,16 +482,20 @@ class ExpressiveAppRobolectricTest {
     }
 
     @Test
-    fun miniProgressCapsuleTogglesPlaybackWithoutOpeningPlayer() {
+    fun miniPlayerTapOpensPlayerWithoutTogglingPlayback() {
         val seed = FakeMusicState()
         mount(fakePorts(seed))
         waitForText("每日精选")
         rule.onNodeWithText("播放 6 首").performClick()
         waitForDescription("暂停")
-        rule.onNodeWithContentDescription("播放进度").assertIsDisplayed().performClick()
-        waitForDescription("播放")
-        rule.runOnIdle { assertFalse(seed.session.value.isPlaying) }
-        assertTrue(rule.onAllNodesWithText("正在播放").fetchSemanticsNodes().isEmpty())
+        val bar = rule.onNodeWithContentDescription("迷你播放器")
+        bar.assertIsDisplayed()
+        bar.performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("正在播放")
+        rule.runOnIdle {
+            assertTrue(seed.session.value.isPlaying)
+            assertNotNull(seed.session.value.current)
+        }
     }
 
     @Test
@@ -533,6 +537,47 @@ class ExpressiveAppRobolectricTest {
         rule.runOnIdle {
             assertNotNull(seed.session.value.current)
             assertTrue(seed.session.value.isPlaying)
+        }
+    }
+
+    @Test
+    fun lyricsModeSwitchPersistsAndKeepsTransportControls() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        rule.onAllNodesWithText("夜航信号").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("正在播放")
+        rule.onNodeWithContentDescription("查看完整歌词").performClick()
+        waitForText("普通")
+        waitForText("沉浸")
+        rule.onNodeWithContentDescription("退出歌词页面").assertExists()
+        rule.onNodeWithContentDescription("播放进度").assertExists()
+
+        rule.onNodeWithText("沉浸").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            seed.preferences.value.lyricsImmersive
+        }
+        // Immersive mode reuses the same transport controls with mono colours.
+        rule.onNodeWithContentDescription("播放进度").assertExists()
+        rule.onNodeWithContentDescription("上一首").assertExists()
+        rule.onNodeWithContentDescription("下一首").assertExists()
+
+        rule.onNodeWithContentDescription("退出歌词页面").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithText("正在播放").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        rule.onNodeWithContentDescription("查看完整歌词").performClick()
+        waitForText("普通")
+        rule.runOnIdle { assertTrue(seed.preferences.value.lyricsImmersive) }
+        rule.onNodeWithText("普通").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            !seed.preferences.value.lyricsImmersive
         }
     }
 }

@@ -7,6 +7,8 @@ import com.asmusic.expressive.ui.port.AccountUi
 import com.asmusic.expressive.ui.port.AccountsPort
 import com.asmusic.expressive.ui.port.ArtistUi
 import com.asmusic.expressive.ui.port.ArtworkPort
+import com.asmusic.expressive.ui.port.AudioEnergyFrame
+import com.asmusic.expressive.ui.port.AudioReactivePort
 import com.asmusic.expressive.ui.port.CacheScopeUi
 import com.asmusic.expressive.ui.port.CacheUi
 import com.asmusic.expressive.ui.port.CatalogPort
@@ -41,6 +43,7 @@ import com.asmusic.expressive.ui.port.ThemeModeUi
 import com.asmusic.expressive.ui.port.TodayUi
 import com.asmusic.expressive.ui.port.TrackUi
 import com.asmusic.expressive.ui.port.UiPreferences
+import com.kyant.backdrop.catalog.MusicRuntime
 import com.kyant.backdrop.catalog.appstore.music.AlbumBrief
 import com.kyant.backdrop.catalog.appstore.music.ArtistBrief
 import com.kyant.backdrop.catalog.appstore.music.ArtistInfo
@@ -103,6 +106,22 @@ class LegacyMusicAdapter(
     private val progressFlow = MutableStateFlow(PlaybackProgress())
     private val expressiveUiPrefsFlow = MutableStateFlow(readExpressivePrefs())
 
+    private val audioPort =
+        AudioReactivePort {
+            val frame = MusicRuntime.playerOrNull()?.audioAnalyzer?.frame()
+            if (frame == null) {
+                AudioEnergyFrame()
+            } else {
+                AudioEnergyFrame(
+                    level = frame.level,
+                    bass = frame.bass,
+                    mid = frame.mid,
+                    treble = frame.treble,
+                    timestampNanos = frame.timestampNanos,
+                )
+            }
+        }
+
     val ports: MusicPorts by lazy {
         MusicPorts(
             player = playerPort,
@@ -113,6 +132,7 @@ class LegacyMusicAdapter(
             accounts = accountsPort,
             settings = settingsPort,
             artwork = artworkPort,
+            audio = audioPort,
         )
     }
 
@@ -831,6 +851,7 @@ class LegacyMusicAdapter(
                         lyricFont = old.lyricFont,
                         showMiniLyrics = own.showMiniLyrics,
                         playerCoverShape = own.playerCoverShape,
+                        lyricsImmersive = own.lyricsImmersive,
                         showTranslation = old.showTranslation,
                         wordByWord = old.wordByWord,
                         weekGoalMinutes = old.weekGoalMinutes,
@@ -865,6 +886,10 @@ class LegacyMusicAdapter(
 
             override fun setPlayerCoverShape(shapeId: String) {
                 updateExpressivePrefs { it.copy(playerCoverShape = shapeId) }
+            }
+
+            override fun setLyricsImmersive(enabled: Boolean) {
+                updateExpressivePrefs { it.copy(lyricsImmersive = enabled) }
             }
 
             override fun setLyricFont(sizeSp: Float) = bridge.setLyricFont(sizeSp)
@@ -937,6 +962,7 @@ class LegacyMusicAdapter(
             motionMode = motion,
             showMiniLyrics = showMiniLyrics,
             playerCoverShape = expressivePrefs.getString(KEY_PLAYER_COVER_SHAPE, "auto") ?: "auto",
+            lyricsImmersive = expressivePrefs.getBoolean(KEY_LYRICS_IMMERSIVE, false),
         )
     }
 
@@ -951,6 +977,7 @@ class LegacyMusicAdapter(
             .putString(KEY_MOTION, next.motionMode.name)
             .putBoolean(KEY_MINI_LYRICS, next.showMiniLyrics)
             .putString(KEY_PLAYER_COVER_SHAPE, next.playerCoverShape)
+            .putBoolean(KEY_LYRICS_IMMERSIVE, next.lyricsImmersive)
             .apply()
     }
 
@@ -964,6 +991,7 @@ class LegacyMusicAdapter(
             lyricFont = state.lyricFont,
             showMiniLyrics = own.showMiniLyrics,
             playerCoverShape = own.playerCoverShape,
+            lyricsImmersive = own.lyricsImmersive,
             showTranslation = state.showTranslation,
             wordByWord = state.wordByWord,
             weekGoalMinutes = state.weekGoalMinutes,
@@ -1066,6 +1094,7 @@ class LegacyMusicAdapter(
         val motionMode: MotionModeUi,
         val showMiniLyrics: Boolean,
         val playerCoverShape: String,
+        val lyricsImmersive: Boolean,
     )
 
     private data class OldPrefsSnapshot(
@@ -1105,5 +1134,6 @@ class LegacyMusicAdapter(
         const val KEY_MOTION = "motion_mode"
         const val KEY_MINI_LYRICS = "mini_player_lyrics"
         const val KEY_PLAYER_COVER_SHAPE = "player_cover_shape"
+        const val KEY_LYRICS_IMMERSIVE = "lyrics_immersive"
     }
 }
