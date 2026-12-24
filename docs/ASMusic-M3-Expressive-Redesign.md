@@ -18,7 +18,7 @@
 
 ## 2. 隔离边界
 
-**发布与分支策略（当前口径）**：Expressive 是官方正式分发版本，由独立 `expressive` 分支维护与发布；`main` 保留旧 classic 液态玻璃版本作为历史归档。classic 已不再作为发布目标或并排比较对象，不将 expressive 的改动合并进 classic 发布分支。日常发布默认构建 `assembleExpressiveRelease`。
+**发布与分支策略（当前口径）**：Expressive 是官方正式分发版本，由独立 `expressive` 分支维护与发布；`main` 保留旧 classic 液态玻璃版本作为历史归档。classic 已不再作为发布目标或并排比较对象，不将 expressive 的改动合并进 classic 发布分支。日常发布默认构建 `assembleExpressiveRelease`。2026-12-24 起，原 `experiment/material-shapes` 分支上的评论区修复、MaterialShapes 前端与播放页改版已整体合入 `expressive`（合并提交 `0e213cf`），正式成为 Expressive 发行代码的一部分；实验分支与合入前备份保留用于追溯与回退。
 
 计划最初考虑独立 Git worktree，但仓库当时存在大量未提交改动，实际改为**同一工作区内用模块、构建变体、包名和数据空间隔离**，旧液态玻璃页面源码未修改：
 
@@ -182,9 +182,9 @@ classic 已废弃，不再作为性能或体验对照基线。
 ### 8.6 下一轮待办（用户已指定）
 - 下载音质选择弹窗、已下载歌曲删除、下载与本地歌曲的在线封面/歌词适配；本轮不扩展实现。
 
-## 9. 实验：评论区 UI 打磨与 MaterialShapes 融入（2026-12-24）
+## 9. 正式版界面：评论区 UI 打磨与 MaterialShapes 融入（2026-12-24）
 
-本次为独立实验分支 `experiment/material-shapes`，先修复评论区 UI，再尝试把 M3 Expressive 的 `MaterialShapes` 融入封面、播放器控件、底部迷你播放栏、当前曲目、播放动效与各类小组件；只改表现层，不覆盖既有功能、不新增功能。上一轮的下载/本地歌曲等待办按用户要求本轮跳过。
+本节改动最初在独立实验分支 `experiment/material-shapes` 上迭代，先修复评论区 UI，再把 M3 Expressive 的 `MaterialShapes` 融入封面、播放器控件、底部迷你播放栏、当前曲目、播放动效与各类小组件；只改表现层，不覆盖既有功能、不新增功能。上一轮的下载/本地歌曲等待办按用户要求本轮跳过。第九轮收尾后已整体转正合入 `expressive` 正式分支（见 9.16），本节的“实验”措辞仅保留为过程记录。
 
 ### 9.1 实验前备份与回退
 - 备份提交：`56634f6`（`checkpoint: Expressive 前端实验前快照（2026-12-24，评论区修复与 MaterialShapes 之前）`），包含接手时全部未提交工作树、`expressive-ui` 模块、文档与测试。
@@ -317,3 +317,9 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 修复：手机端播放页将封面与 `PlayerStage` 放入胶囊上方的同一个自适应区域。按可用高度与宽度计算封面尺寸（宽/高不够时自动缩小，最高 `340dp`），跳过控件与歌曲信息作为一个整体始终位于封面底部与播放暂停胶囊顶部之间的垂直中点：上下间距 `stageGap = (availableHeight - topGap - artSize - stageHeight) / 2`，`PlayerStage` 顶部偏移为 `topGap + artSize + stageGap`；封面距顶栏保留 `12dp`，胶囊与底栏布局保持不变。
 - 验证：新增 Robolectric 用例 `playerStageIsCenteredBetweenCoverAndPlaybackCapsule` 断言该组到封面底部与胶囊顶部的上下间距一致且大于 `24px`。`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（58 项，0 失败）、`:androidApp:assembleExpressiveDebug` 通过。
 - 真机走查（`e91fb0f`）：无障碍节点实测封面底部 `y=1538`、胶囊顶部 `y=2612`、上一首/下一首图标中心 `y=2075`（恰为中点 `2075`）；长按胶囊气泡浮出时布局位置不变。截图：`r12-home.png`、`r12-player.png`、`r12-cap.png`。
+
+### 9.16 转正合入 `expressive` 正式分支
+
+- 合入前在 `expressive` 当前提交 `8afc819` 建立备份分支 `backup/expressive-pre-promote-20261224` 与标签 `backup-expressive-pre-promote-20261224`，随时可整分支回退；`experiment/material-shapes` 保留在 `1f2cf2e` 作为过程现场。
+- 在 `expressive` 上以 `--no-ff` 合入 `experiment/material-shapes`，生成合并提交 `0e213cf`（`merge: 将 MaterialShapes 实验 UI 转正为 expressive 正式界面`）；`main` 保持不动，仍作为 classic 归档。
+- 转正后在同一代码上复验：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（58 项，0 失败）、`:expressive-ui:compileDebugAndroidTestKotlin`、`:androidApp:testExpressiveDebugUnitTest`（195 项，0 失败）、`:androidApp:assembleExpressiveDebug` 与 `:androidApp:assembleExpressiveRelease` 全部通过，确认实验 UI 已是官方 `expressive` 分发代码的一部分。
