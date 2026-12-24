@@ -907,6 +907,33 @@ class ExpressiveAppRobolectricTest {
     }
 
     @Test
+    fun miniPlayerLongPressWorksAfterSwitchingTrack() {
+        val seed = FakeMusicState()
+        mount(fakePorts(seed))
+        waitForText("每日精选")
+        rule.onNodeWithText("播放 6 首").performClick()
+        waitForDescription("暂停")
+        val bar = rule.onNodeWithContentDescription("迷你播放器")
+        // Start the long-lived pointerInput gesture loop before switching tracks: the stale-state
+        // regression only appeared once that coroutine was already running.
+        bar.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        waitForText("总长 3:34")
+        bar.performTouchInput { up() }
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.mainClock.advanceTimeBy(64)
+            rule.onAllNodesWithText("总长 3:34").fetchSemanticsNodes().isEmpty()
+        }
+        rule.onAllNodesWithContentDescription("下一首").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("慢速环线")
+        bar.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        waitForText("总长 3:58")
+        assertBubbleKeepsFullSize("mini player after switching track")
+        bar.performTouchInput { up() }
+    }
+
+    @Test
     @Config(qualifiers = "w840dp-h900dp-mdpi")
     fun miniPlayerLongPressWorksInWideLayout() {
         val seed = FakeMusicState()

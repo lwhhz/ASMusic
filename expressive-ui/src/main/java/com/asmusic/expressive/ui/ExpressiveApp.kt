@@ -651,9 +651,16 @@ private fun MiniPlayerBar(
         } else {
             0f
         }
-    var scrubbing by remember(track.key) { mutableStateOf(false) }
-    var scrubFraction by remember(track.key) { mutableFloatStateOf(0f) }
-    var bubbleShape by remember(track.key) { mutableStateOf(ExpressiveShapes.randomBubbleShape()) }
+    // Do not key these by track: the long-lived pointerInput(Unit) gesture coroutine below captures
+    // the state objects, so re-keying them on track change would leave it writing stale state.
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var bubbleShape by remember { mutableStateOf(ExpressiveShapes.randomBubbleShape()) }
+    LaunchedEffect(track.key) {
+        scrubbing = false
+        scrubFraction = 0f
+        bubbleShape = ExpressiveShapes.randomBubbleShape(exclude = bubbleShape)
+    }
     var barWidthPx by remember { mutableIntStateOf(1) }
     val shownFraction = (if (scrubbing) scrubFraction else liveFraction).coerceIn(0f, 1f)
     val fillFraction by

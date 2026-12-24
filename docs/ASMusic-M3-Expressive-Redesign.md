@@ -513,3 +513,17 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 测试适配与新增：`miniPlayerShowsLyricsTranslationWithSwitches` 在 `showMiniLyrics` 默认关闭后显式 seed `true`；`playerDownloadOpensQualitySheetAndQueuesPickedQuality` 因默认 Wi‑Fi 音质改为 `exhigh`，选中“无损”后等待一次重组再点击下载；新增 `defaultUiPreferencesMatchReleaseDefaults`、`miniPlayerLongPressToleratesFingerMovementBeforeTimeout`、`miniPlayerLongPressWorksInWideLayout` 3 项回归测试。
 - 自动化全通过：`:expressive-ui:testDebugUnitTest`（71 项，0 失败）、`:androidApp:testExpressiveDebugUnitTest`（214 项，0 失败）、`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease`。
 - 真机（PLK110，Android 17 / API 37，1080×2354，物理密度 560 / override 480）：安装 Debug 包覆盖旧 Release 并保留用户数据；`input touchscreen swipe` 静态长按正常显示气泡与进度条；`input motionevent` 模拟 DOWN→100ms 后 MOVE（超过旧 abandon 阈值）→等待超时→继续 MOVE，气泡正常出现且进度由 1:07 调到 1:55，UP 后恢复；临时 `wm density 280` 切换 wide 布局验证长按出气泡，随后已恢复 `480`；全程未清应用数据，Redmi 设备本轮不在线。
+
+## 17. 切歌后迷你播放器长按失效的根因修复（2026-12-24）
+
+### 17.1 根因
+- 第 16 节将手势改为 `.pointerInput(Unit)` 后，手势协程在列表生命周期内只启动一次（首次指针事件触发），之后跨曲目复用；而 `scrubbing`、`scrubFraction`、`bubbleShape` 使用 `remember(track.key)` 按曲目重建状态对象。
+- 冷启动后首次长按正常（手势协程与当前曲目的状态对象一致）；切歌后 `remember(track.key)` 生成新状态，但常驻的手势协程仍持有旧状态引用，超时后写入的是已被丢弃的旧 `MutableState`，界面仍按新状态 `scrubbing=false` 绘制，因此看不到进度条/气泡，直到强杀重启。上一轮回归测试未在切歌前先长按，指针协程在切歌后才首次启动，恰好绕过了该路径。
+
+### 17.2 修复与回归测试
+- `ExpressiveApp.kt` 的 `MiniPlayerBar`：将 `scrubbing` / `scrubFraction` / `bubbleShape` 改为不带 `track.key` 的 `remember`，保证手势协程捕获的状态对象在曲目切换后仍有效；新增 `LaunchedEffect(track.key)` 显式重置 `scrubbing=false`、`scrubFraction=0f` 并重新随机 `bubbleShape`，保留每首歌气泡形状随机变化的效果。
+- 回归测试 `miniPlayerLongPressWorksAfterSwitchingTrack`：先长按一次启动手势协程并松手，再点“下一首”切到 `慢速环线`，再次长按断言 `总长 3:58` 气泡出现且尺寸为完整 112dp；已验证该用例在修复前代码上失败（`ComposeTimeoutException`），修复后通过。
+
+### 17.3 验证
+- 自动化：`:expressive-ui:testDebugUnitTest`（72 项，0 失败）、`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary` 通过；此前同一份修改已通过 `:androidApp:testExpressiveDebugUnitTest`（214 项）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease`。
+- 真机（PLK110，Android 17 / API 37，1080×2354）：安装 Debug 覆盖并保留数据；播放后连续两次点“下一首”（`Gun` → `NEON`），每次切歌后长按均正常弹出气泡与进度条，按住拖动至约 47% 后松手，播放进度跳到约 `1:41`（总长 `3:28`），界面恢复第三层且未再复现“必须强杀重启”的问题。
