@@ -37,7 +37,7 @@ import com.asmusic.expressive.ui.AppRoute
 import com.asmusic.expressive.ui.AppUiState
 import com.asmusic.expressive.ui.components.EmptyBlock
 import com.asmusic.expressive.ui.components.ErrorBlock
-import com.asmusic.expressive.ui.components.ExpressiveSegmentedGrid
+import com.asmusic.expressive.ui.components.ExpressiveScrollableSegmentedControl
 import com.asmusic.expressive.ui.components.LoadingBlock
 import com.asmusic.expressive.ui.components.PageTitle
 import com.asmusic.expressive.ui.components.PlaylistCard
@@ -134,8 +134,6 @@ fun DiscoverScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = responsiveGridColumns(maxWidth)
-        // Same 4-up pill row as Library on phones; widen on tablets with a 72dp minimum cell.
-        val categoryColumns = ((maxWidth + 12.dp - AppSpacing.md * 2) / 84.dp).toInt().coerceIn(3, 8)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = AppSpacing.xs, bottom = 116.dp + LocalBottomOverlayInset.current),
@@ -159,11 +157,11 @@ fun DiscoverScreen(
                 )
             }
             item(key = "categories") {
-                ExpressiveSegmentedGrid(
+                ExpressiveScrollableSegmentedControl(
                     options = PLAYLIST_CATEGORIES,
                     selected = category,
                     onSelect = { item -> if (item != category) category = item },
-                    columns = categoryColumns,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             when {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupScope
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -205,6 +209,17 @@ fun CoverArt(
     }
 }
 
+private val SegmentedSqueezeCompression = 8.dp
+
+/**
+ * Equal-width single-select group backed by Material3 [ButtonGroup]. Pressing a pill drives the
+ * official [ButtonGroupScope.animateWidth] spring: the pressed pill grows while its immediate
+ * neighbors compress, then all settle back on release.
+ *
+ * Each item is a [SegmentedPill] via [ButtonGroupScope.customItem] instead of [ButtonGroupScope.toggleableItem]
+ * because the stock item reserves an icon slot and asymmetric 16/24dp padding even when `icon = {}`,
+ * which pushes long CJK labels off-centre.
+ */
 @Composable
 fun <T> ExpressiveSegmentedControl(
     options: List<Pair<T, String>>,
@@ -213,59 +228,82 @@ fun <T> ExpressiveSegmentedControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Row(
+    ButtonGroup(
+        overflowIndicator = {},
         modifier = modifier.widthIn(max = 640.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        val groupScope = this
         options.forEach { (value, label) ->
-            SegmentedPill(
-                label = label,
-                checked = value == selected,
-                onCheckedChange = { checked -> if (checked) onSelect(value) },
-                enabled = enabled,
-                modifier = Modifier.weight(1f),
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    with(groupScope) {
+                        SegmentedPill(
+                            label = label,
+                            checked = value == selected,
+                            onCheckedChange = { checked -> if (checked) onSelect(value) },
+                            enabled = enabled,
+                            interactionSource = interactionSource,
+                            modifier =
+                                Modifier
+                                    .animateWidth(interactionSource, SegmentedSqueezeCompression)
+                                    .weight(1f),
+                        )
+                    }
+                },
+                menuContent = {},
             )
         }
     }
 }
 
 /**
- * Wrapping grid sibling of [ExpressiveSegmentedControl] for long single-select lists such as
- * Discover's playlist categories. Every pill shares the same equal-width, 40dp height and
- * official Material 3 Expressive toggle shapes/colors as the Library tabs, instead of a
- * horizontally clipped chip row.
+ * Horizontally scrolling sibling of [ExpressiveSegmentedControl] for long single-select lists such
+ * as Discover's playlist categories. Keeps one scrollable row and shares the same pill shape,
+ * colours and [ButtonGroupScope.animateWidth] press squeeze as the equal-width groups; fixed-width
+ * cells leave enough slack around four-character labels for neighbors to compress without clipping.
  */
 @Composable
-fun ExpressiveSegmentedGrid(
+fun ExpressiveScrollableSegmentedControl(
     options: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
-    columns: Int,
     modifier: Modifier = Modifier,
-    horizontalPadding: Dp = AppSpacing.md,
-    horizontalSpacing: Dp = 12.dp,
-    verticalSpacing: Dp = 12.dp,
+    itemWidth: Dp = 84.dp,
 ) {
-    require(columns > 0) { "columns must be positive" }
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+    val scrollState = rememberScrollState()
+    ButtonGroup(
+        overflowIndicator = {},
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState)
+                .padding(horizontal = AppSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        options.chunked(columns).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
-                horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
-            ) {
-                rowItems.forEach { label ->
-                    SegmentedPill(
-                        label = label,
-                        checked = label == selected,
-                        onCheckedChange = { checked -> if (checked && label != selected) onSelect(label) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
-            }
+        val groupScope = this
+        options.forEach { label ->
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    with(groupScope) {
+                        SegmentedPill(
+                            label = label,
+                            checked = label == selected,
+                            onCheckedChange = { checked -> if (checked && label != selected) onSelect(label) },
+                            interactionSource = interactionSource,
+                            modifier =
+                                Modifier
+                                    .animateWidth(interactionSource, SegmentedSqueezeCompression)
+                                    .width(itemWidth),
+                        )
+                    }
+                },
+                menuContent = {},
+            )
         }
     }
 }
@@ -278,6 +316,7 @@ private fun SegmentedPill(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
 ) {
     // Use ToggleButton directly instead of ButtonGroup.toggleableItem: the latter reserves an icon
     // slot and asymmetric 16/24dp padding, which squeezed longer CJK labels into an off-centre
@@ -296,6 +335,7 @@ private fun SegmentedPill(
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
         contentPadding = PaddingValues(horizontal = 4.dp),
+        interactionSource = interactionSource,
     ) {
         Text(
             text = label,

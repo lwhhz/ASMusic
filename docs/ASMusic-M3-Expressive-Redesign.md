@@ -558,3 +558,28 @@ classic 已废弃，不再作为性能或体验对照基线。
 - 新增 Robolectric 用例 `discoverCategoryGridWrapsAllCategoriesIntoEqualWidthPills`：断言 17 分类全部可见、首行四列顶部对齐、各胶囊等宽（±2px 内）、末行换行，并点击“粤语”切到“粤语 · 每日推荐”。
 - 自动化全通过：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（73 项，0 失败）、`:androidApp:testExpressiveDebugUnitTest`（214 项，0 失败）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease`。
 - 重新对齐签名 Release 并覆盖 `dist/ASMusic-1.4.0-pre.4-expressive-arm64.apk`：24,526,367 B，SHA-256 `85b7ae594cea931ef7ac06769e8ecd9433797d963eef4d0296dedd01df6c831a`，版本仍为 `1.4.0-pre.4-expressive`（versionCode 85）。`adb install -r` 覆盖 Debug 并保留用户数据；`dumpsys package` 确认版本，冷启动进入发现页胶囊网格显示正常，logcat 无 `FATAL EXCEPTION`。
+
+## 20. 发现页分类恢复横向滚动与按钮组按压缩放弹簧（2026-12-25）
+
+### 20.1 背景与知识库结论
+- 第 19 节的 4 列 × 5 行分类网格虽然与音乐库视觉统一，但 5 行高度占用了首屏并下推歌单卡片。本次按要求恢复为**单行横向滚动**，同时保留统一 40dp 胶囊、默认 M3 Expressive 形变与文字居中，不再使用旧的 `CircleShape` 覆盖。
+- 依据知识库 `02-Components/button-group.md`：Standard button group 的“按下/选中会改变自身与相邻按钮的宽度和形状（相邻按钮被挤压让位）”，且组本身单行不换行；再对照 Material 3 1.5.0 源码 `ButtonGroup.kt` 确认 Compose 侧实现：官方 `ButtonGroup` 容器提供 `Modifier.animateWidth(interactionSource, compressionLimit)`（内部 `EnlargeOnPressNode` + `ButtonGroupMeasurePolicy`）驱动宽度联动——按下时目标项宽度放大，相邻项被挤压变窄，松手后弹簧回弹；默认 `ButtonGroupDefaults.ExpandedRatio = 0.15f`，首个/末个按钮最多扩张自身宽度的 15%，中间按钮向两侧各扩张一半；`compressionLimit` 用于限制邻项最多被压多少，未传时默认取 `ButtonDefaults.ContentPadding` 的结束内边距（24dp），可按内容自定义以避免长文字被压裁切。
+
+### 20.2 实现
+- `Components.kt`：`ExpressiveSegmentedControl`（设置页、音乐库、评论区共用）重新用官方 `ButtonGroup` 包裹，改用 `ButtonGroupScope.customItem` 承载内部私有 `SegmentedPill`（`ToggleButton`），并对每项应用官方 `Modifier.animateWidth(interactionSource, SegmentedSqueezeCompression)` 与 `weight(1f)`。之前导致文字偏右的 `ButtonGroup.toggleableItem(icon = {})` 仍不再使用。
+- 压缩上限取 `8.dp`（小于官方默认 24dp）：自定义胶囊只有 4dp 水平内边距，若沿用默认 24dp 上限，四列“17 小时 / 12 小时”等长标签在邻项被压时可能贴边裁切；8dp 上限下所有实际标签（压缩后最宽 `17 小时`）仍完整居中，同时按压放大/挤压观感清晰。
+- 新增 `ExpressiveScrollableSegmentedControl`：同样由 `ButtonGroup` + `customItem` + 每项 `animateWidth` 实现；外层 `Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = AppSpacing.md)`，内部 `Arrangement.spacedBy(8.dp)`，每项固定 84dp 宽（`itemWidth` 参数可调），一行横向滚动；固定宽度既保留全圆角/中圆角形变与留白，也给邻项压缩留出余量，避免四字分类被压到文字溢出。删除第 19 节的 `ExpressiveSegmentedGrid`。
+- `DiscoverScreen.kt`：分类区改回单行 `ExpressiveScrollableSegmentedControl`，移除 `categoryColumns` 自适应列数计算与网格；17 个分类保持同一行横向滚动（360dp 屏首屏可见约 4 个胶囊，第 4 个右侧露出滚动提示，可滑到“粤语”等末尾分类）。
+
+### 20.3 自动化与真机实测
+- 新增/更新 3 个 Robolectric 用例：
+  - `discoverCategoryRowScrollsHorizontallyWithEqualPillWidths`：断言所有分类处于同一水平行、胶囊等宽、末尾“粤语”布局在视口右侧，并滚动到“粤语”点击切到“粤语 · 每日推荐”。
+  - `discoverCategoryPillsSqueezeNeighborsWhilePressed`：按住“华语”后断言自身变宽、左右邻项“全部/流行”变窄、非邻接“摇滚”不变，松手后全部回到原宽（±2px）。
+  - `librarySegmentedPillsSqueezeNeighborsWhilePressed`：按住音乐库“最近”断言同等联动与回弹（设置页与评论区复用同一 `ExpressiveSegmentedControl`）。
+- 自动化全通过：`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:expressive-ui:testDebugUnitTest`（**75 项**，0 失败）、`:androidApp:testExpressiveDebugUnitTest`（**214 项**，0 失败）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease`。
+- PLK110 真机实测（Debug 覆盖安装后逐组执行 `input motionevent DOWN/UP` 并截屏测量，随后 Release 复测发现页）：
+  - 发现页横向滚动：`input swipe` 后分类行平滑滚到“民谣 / 电子 / 说唱 / 爵士”，无网格换行、无卡片列数变化；按住“华语”时“华语”由 252px 扩到 290px，左右邻项“全部 / 流行”由 252px 压到 233px，“摇滚”保持 252px，松手回弹并选中华语、歌单刷新为该分类。
+  - 音乐库：静止四胶囊均 219px；按住“最近”时“最近”扩到 251px，“歌单 / 本地”压到 203px，“下载”保持 219px；松手回弹，标签始终居中。
+  - 设置页三列：静止 272px；按住已选“全局”时“关闭 / 仅播放页”由 272px 压到 252px，“全局”向两侧扩张；“完整动效 / 跟随系统 / 仅播放页”等四字标签在按压状态下仍完整居中。
+  - 设置页四列（每周目标）：按住“12 小时”时左右邻项“5 小时 / 17 小时”各压缩约 15px，文字完整无裁切；松手回弹。测试后已将临时改动的 `week_goal_minutes` 恢复为默认 700；Release 设置页复核四选项均未被改动。
+- Release 重新对齐签名覆盖 `dist/ASMusic-1.4.0-pre.4-expressive-arm64.apk`：24,538,655 B，SHA-256 `48448879b33afc9afbcc6b37e4cad883d9d00ec2f732bd9d834d1853f86e0b3e`，版本仍为 `1.4.0-pre.4-expressive`（versionCode 85）。`adb install -r` 覆盖设备并保留数据；冷启动进入发现页横向分类行与按压弹簧正常（按住已选“全部”同样触发首末项单侧扩张与邻项压缩），logcat 无 `FATAL EXCEPTION`。

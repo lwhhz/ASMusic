@@ -497,57 +497,156 @@ class ExpressiveAppRobolectricTest {
     }
 
     @Test
-    fun discoverCategoryGridWrapsAllCategoriesIntoEqualWidthPills() {
+    fun discoverCategoryRowScrollsHorizontallyWithEqualPillWidths() {
         mount(fakePorts())
         waitForText("每日精选")
         rule.onNodeWithText("发现").performClick()
         waitForText("分类歌单广场 · 按风格和心情慢慢逛")
-        waitForText("粤语")
+        waitForText("全部")
 
-        val labels =
-            listOf(
-                "全部",
-                "华语",
-                "流行",
-                "摇滚",
-                "民谣",
-                "电子",
-                "说唱",
-                "爵士",
-                "古典",
-                "轻音乐",
-                "影视原声",
-                "游戏",
-                "动漫",
-                "欧美",
-                "日语",
-                "韩语",
-                "粤语",
-            )
+        val first = rule.onNodeWithText("全部").fetchSemanticsNode()
+        val labels = listOf("全部", "华语", "流行", "摇滚", "民谣", "粤语")
         labels.forEach { label ->
-            rule.onNodeWithText(label).assertIsDisplayed()
-        }
-        val bounds = labels.associateWith { rule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
-        val expectedWidth = bounds.getValue("全部").width
-        labels.forEach { label ->
-            val pill = bounds.getValue(label)
+            val node = rule.onNodeWithText(label).fetchSemanticsNode()
             assertTrue(
-                "$label pill should share the grid width, expected=$expectedWidth actual=${pill.width}",
-                kotlin.math.abs(pill.width - expectedWidth) <= 2f,
+                "$label should share the scrollable pill width, expected=${first.size.width} actual=${node.size.width}",
+                kotlin.math.abs(node.size.width - first.size.width) <= 1,
+            )
+            assertTrue(
+                "$label should stay in the single horizontal row",
+                kotlin.math.abs(node.positionInRoot.y - first.positionInRoot.y) <= 1f,
             )
         }
-        val firstRowTop = bounds.getValue("全部").top
-        listOf("华语", "流行", "摇滚").forEach { label ->
-            assertTrue(
-                "$label should sit on the first row",
-                kotlin.math.abs(bounds.getValue(label).top - firstRowTop) <= 2f,
-            )
-        }
-        assertTrue("华语 should be to the right of 全部", bounds.getValue("华语").left >= bounds.getValue("全部").right)
-        assertTrue("粤语 should wrap below the first row", bounds.getValue("粤语").top >= bounds.getValue("全部").bottom)
+        val last = rule.onNodeWithText("粤语").fetchSemanticsNode()
+        assertTrue(
+            "粤语 should be laid out further right on the scrollable row, x=${last.positionInRoot.x}",
+            last.positionInRoot.x > first.positionInRoot.x + first.size.width * 10,
+        )
 
-        rule.onNodeWithText("粤语").performClick()
+        rule.mainClock.autoAdvance = true
+        val yueyu = rule.onNodeWithText("粤语")
+        yueyu.performScrollTo()
+        yueyu.performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.autoAdvance = false
         waitForText("粤语 · 每日推荐")
+    }
+
+    @Test
+    fun discoverCategoryPillsSqueezeNeighborsWhilePressed() {
+        mount(fakePorts())
+        waitForText("每日精选")
+        rule.onNodeWithText("发现").performClick()
+        waitForText("分类歌单广场 · 按风格和心情慢慢逛")
+        waitForText("华语")
+
+        val labels = listOf("全部", "华语", "流行", "摇滚")
+        val resting =
+            labels.associateWith {
+                rule
+                    .onNodeWithText(it)
+                    .fetchSemanticsNode()
+                    .size.width
+            }
+        val target = rule.onNodeWithText("华语")
+        target.performTouchInput { down(center) }
+        repeat(24) { rule.mainClock.advanceTimeBy(16) }
+        val pressedWidth =
+            rule
+                .onNodeWithText("华语")
+                .fetchSemanticsNode()
+                .size.width
+        val leftWidth =
+            rule
+                .onNodeWithText("全部")
+                .fetchSemanticsNode()
+                .size.width
+        val rightWidth =
+            rule
+                .onNodeWithText("流行")
+                .fetchSemanticsNode()
+                .size.width
+        val farWidth =
+            rule
+                .onNodeWithText("摇滚")
+                .fetchSemanticsNode()
+                .size.width
+        assertTrue("pressed pill should expand: ${resting.getValue("华语")} -> $pressedWidth", pressedWidth > resting.getValue("华语") + 8)
+        assertTrue("left neighbor should compress: ${resting.getValue("全部")} -> $leftWidth", leftWidth < resting.getValue("全部") - 4)
+        assertTrue("right neighbor should compress: ${resting.getValue("流行")} -> $rightWidth", rightWidth < resting.getValue("流行") - 4)
+        assertTrue("non-adjacent pill should keep its width", kotlin.math.abs(farWidth - resting.getValue("摇滚")) <= 1)
+
+        target.performTouchInput { up() }
+        repeat(40) { rule.mainClock.advanceTimeBy(16) }
+        labels.forEach { label ->
+            val settled =
+                rule
+                    .onNodeWithText(label)
+                    .fetchSemanticsNode()
+                    .size.width
+            assertTrue(
+                "$label should spring back to its resting width, expected=${resting.getValue(label)} actual=$settled",
+                kotlin.math.abs(settled - resting.getValue(label)) <= 2,
+            )
+        }
+    }
+
+    @Test
+    fun librarySegmentedPillsSqueezeNeighborsWhilePressed() {
+        mount(fakePorts())
+        waitForText("每日精选")
+        rule.onNodeWithText("音乐库").performClick()
+        waitForText("收藏、最近与这台设备上的声音")
+        waitForText("最近")
+
+        val labels = listOf("歌单", "最近", "本地", "下载")
+        val resting =
+            labels.associateWith {
+                rule
+                    .onNodeWithText(it)
+                    .fetchSemanticsNode()
+                    .size.width
+            }
+        val target = rule.onNodeWithText("最近")
+        target.performTouchInput { down(center) }
+        repeat(24) { rule.mainClock.advanceTimeBy(16) }
+        val pressedWidth =
+            rule
+                .onNodeWithText("最近")
+                .fetchSemanticsNode()
+                .size.width
+        val leftWidth =
+            rule
+                .onNodeWithText("歌单")
+                .fetchSemanticsNode()
+                .size.width
+        val rightWidth =
+            rule
+                .onNodeWithText("本地")
+                .fetchSemanticsNode()
+                .size.width
+        val farWidth =
+            rule
+                .onNodeWithText("下载")
+                .fetchSemanticsNode()
+                .size.width
+        assertTrue("pressed pill should expand: ${resting.getValue("最近")} -> $pressedWidth", pressedWidth > resting.getValue("最近") + 8)
+        assertTrue("left neighbor should compress: ${resting.getValue("歌单")} -> $leftWidth", leftWidth < resting.getValue("歌单") - 4)
+        assertTrue("right neighbor should compress: ${resting.getValue("本地")} -> $rightWidth", rightWidth < resting.getValue("本地") - 4)
+        assertTrue("non-adjacent pill should keep its width", kotlin.math.abs(farWidth - resting.getValue("下载")) <= 1)
+
+        target.performTouchInput { up() }
+        repeat(40) { rule.mainClock.advanceTimeBy(16) }
+        labels.forEach { label ->
+            val settled =
+                rule
+                    .onNodeWithText(label)
+                    .fetchSemanticsNode()
+                    .size.width
+            assertTrue(
+                "$label should spring back to its resting width, expected=${resting.getValue(label)} actual=$settled",
+                kotlin.math.abs(settled - resting.getValue(label)) <= 2,
+            )
+        }
     }
 
     @Test
