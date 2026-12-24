@@ -26,7 +26,7 @@
 | --- | --- |
 | UI 模块 | 新增 `:expressive-ui`，只依赖 Compose BOM 2026.12.00、Material3 1.5.0、material-icons-extended、activity-compose；不依赖 `:app`、`:backdrop`、`:androidApp`，不导入 `com.kyant.*`、Haze、`com.github.kyant` |
 | 边界检查 | `:expressive-ui:verifyExpressiveBoundary` 扫描源码 import 与模块 build 文件，并挂到 `check` |
-| 构建变体 | `androidApp` 增加 `ui` flavor 维度：`classic` 与 `expressive`；Expressive 使用 `com.asmusic.app.expressive`、`1.4.0-pre.3-expressive`，minSdk 24（Material3 1.5.0 要求），classic 保持 23 |
+| 构建变体 | `androidApp` 增加 `ui` flavor 维度：`classic` 与 `expressive`；Expressive 使用 `com.asmusic.app.expressive`、`1.4.0-pre.4-expressive`，minSdk 24（Material3 1.5.0 要求），classic 保持 23 |
 | 桌面入口 | `androidApp/src/expressive/AndroidManifest.xml` 移除旧 `MainActivity`，以 `ExpressiveActivity` 作为 launcher，应用名 `ASMusic Expressive`，使用独立自适应图标 |
 | 数据空间 | 独立 applicationId 带来独立沙盒；Expressive 新增 SharedPreferences `expressive_ui_preferences` 只存主题模式、动态取色、动效模式，其余偏好经端口读写旧设置 |
 | 宿主解耦 | 新增 `AppHost` 接口与注册表；`MainActivity`、`MusicBridgeImpl`、`MusicRuntime` 不再直接引用 `MainActivity.instance`；`PlaybackService` 通过 `getLaunchIntentForPackage(packageName)` 找当前变体入口；FileProvider authority 改为 `${applicationId}.fileprovider` |
@@ -527,3 +527,10 @@ classic 已废弃，不再作为性能或体验对照基线。
 ### 17.3 验证
 - 自动化：`:expressive-ui:testDebugUnitTest`（72 项，0 失败）、`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary` 通过；此前同一份修改已通过 `:androidApp:testExpressiveDebugUnitTest`（214 项）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:compileExpressiveDebugAndroidTestKotlin`、`:androidApp:assembleExpressiveDebug`、`:androidApp:assembleExpressiveRelease`。
 - 真机（PLK110，Android 17 / API 37，1080×2354）：安装 Debug 覆盖并保留数据；播放后连续两次点“下一首”（`Gun` → `NEON`），每次切歌后长按均正常弹出气泡与进度条，按住拖动至约 47% 后松手，播放进度跳到约 `1:41`（总长 `3:28`），界面恢复第三层且未再复现“必须强杀重启”的问题。
+
+## 18. 1.4.0-pre.4-expressive Release 构建与真机安装（2026-12-24）
+
+- 版本号：`androidApp/build.gradle.kts` 的 `versionCode` 84 → 85，`versionName` `1.4.0-pre.3` → `1.4.0-pre.4`，Expressive 变体最终为 `1.4.0-pre.4-expressive`。
+- 构建：`:androidApp:assembleExpressiveRelease` 通过（R8、lintVital 无新增错误/告警）；生成 `androidApp-expressive-release-unsigned.apk` 后用 `zipalign` 对齐并以 Android 调试证书签名（证书 SHA-256 `7c81667e8bdc2adc769112a4a5728ed3ce2c6830820d417bee8d056881f4e3fa`，与上一版一致），产物为 `dist/ASMusic-1.4.0-pre.4-expressive-arm64.apk`（24,538,655 B，SHA-256 `b770ba047e38da19c2d61d5a4692d714c35d760ab9eb64cc2ecd5b1f7205882d`，仅 arm64-v8a）。
+- 真机（PLK110，Android 17 / API 37）：`adb install -r` 覆盖已装 Debug 包且保留用户数据；`dumpsys package` 确认 `versionCode=85`、`versionName=1.4.0-pre.4-expressive`；冷启动后首页、封面配色与当前播放歌曲数据正常，无崩溃日志。
+- Release 手势复测：播放后先长按迷你播放器弹出气泡（`1:47 / 总长 3:19`），松手后点“下一首”切歌，再长按并横向拖动，气泡与进度条正常出现（`1:06 / 总长 5:31`），松手后播放进度跳到约 `2:07`，第三层正常恢复；确认修复在 R8 Release 包上生效。
