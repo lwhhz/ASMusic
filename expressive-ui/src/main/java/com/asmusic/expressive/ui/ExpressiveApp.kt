@@ -32,11 +32,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
@@ -113,15 +111,18 @@ import com.asmusic.expressive.ui.components.MiniLyricTicker
 import com.asmusic.expressive.ui.components.ScrubTimeBubble
 import com.asmusic.expressive.ui.components.ShapedIconButton
 import com.asmusic.expressive.ui.components.ShapedPanel
+import com.asmusic.expressive.ui.design.ExpressiveSafeDrawingInsets
 import com.asmusic.expressive.ui.design.ExpressiveShapes
 import com.asmusic.expressive.ui.design.ExpressiveTheme
 import com.asmusic.expressive.ui.design.LocalArtwork
 import com.asmusic.expressive.ui.design.LocalBottomOverlayInset
+import com.asmusic.expressive.ui.design.LocalExpressiveSafeDrawingInsets
 import com.asmusic.expressive.ui.design.LocalReduceMotion
 import com.asmusic.expressive.ui.design.LyricsIndex
 import com.asmusic.expressive.ui.design.PlaybackShapeGlyph
 import com.asmusic.expressive.ui.design.PlayerSheetState
 import com.asmusic.expressive.ui.design.coverDerivedColorScheme
+import com.asmusic.expressive.ui.design.expressiveSafeDrawingPadding
 import com.asmusic.expressive.ui.design.rememberExpressiveScheme
 import com.asmusic.expressive.ui.design.rememberMorphingSkipPair
 import com.asmusic.expressive.ui.design.toExpressiveShape
@@ -163,6 +164,7 @@ fun ExpressiveApp(
     systemMotionReduced: Boolean = false,
     initialTab: AppTab = AppTab.Home,
     onDarkThemeChange: (Boolean) -> Unit = {},
+    safeDrawingInsets: ExpressiveSafeDrawingInsets? = null,
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(ports) { AppController(ports, scope) }
@@ -207,6 +209,7 @@ fun ExpressiveApp(
         CompositionLocalProvider(
             LocalArtwork provides ports.artwork,
             LocalReduceMotion provides reduceMotion,
+            LocalExpressiveSafeDrawingInsets provides safeDrawingInsets,
         ) {
             AppShell(controller = controller, state = state, reduceMotion = reduceMotion)
         }
@@ -302,7 +305,7 @@ private fun AppShell(
 
             if (wide) {
                 // Medium/expanded windows keep the list visible and dock the player as a side panel.
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Box(Modifier.fillMaxSize().expressiveSafeDrawingPadding()) {
                     Row(Modifier.fillMaxSize()) {
                         AppNavigationRail(
                             selectedTab = state.tab,
@@ -359,7 +362,7 @@ private fun AppShell(
                 // Phone layout: page content fills the whole window and scrolls behind the floating
                 // dock/navigation surfaces (no opaque backing strip); the bars are drawn on top in
                 // a bottom-aligned overlay column.
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).then(baseSemanticsModifier)) {
+                Box(Modifier.fillMaxSize().expressiveSafeDrawingPadding().then(baseSemanticsModifier)) {
                     val bottomOverlayInset =
                         (if (state.player.current != null) 88.dp else 0.dp) +
                             (if (activeRoute == null) 92.dp else 0.dp)

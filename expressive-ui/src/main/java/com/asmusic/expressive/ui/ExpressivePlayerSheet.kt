@@ -107,6 +107,34 @@ internal fun PlayerSheetOverlay(
     }
 }
 
+internal data class SheetCornerRadii(
+    val topLeft: Float,
+    val topRight: Float,
+    val bottomRight: Float,
+    val bottomLeft: Float,
+)
+
+/**
+ * Corner radii of the expanding sheet container, in pixels. Both bottom corners follow the mini
+ * player bar's small bottom radius (12dp) so the animation start lines up with the docked bar.
+ */
+internal fun sheetCornerRadiiPx(
+    progress: Float,
+    density: Density,
+): SheetCornerRadii {
+    val p = progress.coerceIn(0f, 1f)
+    return with(density) {
+        val topCorner = lerp(28.dp.toPx(), 0f, p)
+        val bottomCorner = lerp(12.dp.toPx(), 0f, p)
+        SheetCornerRadii(
+            topLeft = topCorner,
+            topRight = topCorner,
+            bottomRight = bottomCorner,
+            bottomLeft = bottomCorner,
+        )
+    }
+}
+
 private fun Density.sheetContainerPath(
     progress: Float,
     miniBarBounds: Rect?,
@@ -118,8 +146,7 @@ private fun Density.sheetContainerPath(
     val top = lerp(bounds.top, 0f, p)
     val right = lerp(bounds.right, size.width, p)
     val bottom = lerp(bounds.bottom, size.height, p)
-    val topCorner = lerp(28.dp.toPx(), 0f, p)
-    val bottomEndCorner = lerp(12.dp.toPx(), 0f, p)
+    val radii = sheetCornerRadiiPx(p, this)
     return Path().apply {
         addRoundRect(
             RoundRect(
@@ -127,10 +154,10 @@ private fun Density.sheetContainerPath(
                 top = top,
                 right = right,
                 bottom = bottom,
-                topLeftCornerRadius = CornerRadius(topCorner),
-                topRightCornerRadius = CornerRadius(topCorner),
-                bottomRightCornerRadius = CornerRadius(bottomEndCorner),
-                bottomLeftCornerRadius = CornerRadius(topCorner),
+                topLeftCornerRadius = CornerRadius(radii.topLeft),
+                topRightCornerRadius = CornerRadius(radii.topRight),
+                bottomRightCornerRadius = CornerRadius(radii.bottomRight),
+                bottomLeftCornerRadius = CornerRadius(radii.bottomLeft),
             ),
         )
     }

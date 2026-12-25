@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,8 +15,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.asmusic.expressive.ui.ExpressiveApp
+import com.asmusic.expressive.ui.design.ExpressiveSafeDrawingInsets
 import com.kyant.backdrop.catalog.AppHost
 import com.kyant.backdrop.catalog.MusicRuntime
 import com.kyant.backdrop.catalog.PlaybackService
@@ -32,6 +37,7 @@ class ExpressiveActivity :
     private lateinit var picker: ActivityResultLauncher<String>
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var systemMotionReduced by mutableStateOf(false)
+    private var safeDrawingInsets by mutableStateOf<ExpressiveSafeDrawingInsets?>(null)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private var mediaPermissionResult: ((Boolean) -> Unit)? = null
@@ -106,6 +112,7 @@ class ExpressiveActivity :
             ExpressiveApp(
                 ports = adapter.ports,
                 systemMotionReduced = systemMotionReduced,
+                safeDrawingInsets = safeDrawingInsets,
                 onDarkThemeChange = { dark ->
                     WindowCompat.getInsetsController(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !dark
@@ -114,6 +121,32 @@ class ExpressiveActivity :
                 },
             )
         }
+        installSafeDrawingInsetsObserver()
+    }
+
+    /**
+     * Compose's cached safe-drawing insets can stop updating after a config-change rotation
+     * (observed on ColorOS / Android 17: the landscape display-cutout inset stays applied after
+     * rotating back to portrait, squeezing the UI). Read the content view's live insets instead
+     * and forward them to [ExpressiveApp] so every rotation keeps the correct safe padding.
+     */
+    private fun installSafeDrawingInsetsObserver() {
+        val content = findViewById<View>(android.R.id.content) ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(content) { _, insets ->
+            val safe =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout() or
+                        WindowInsetsCompat.Type.ime(),
+                )
+            val next = ExpressiveSafeDrawingInsets(safe.left, safe.top, safe.right, safe.bottom)
+            if (safeDrawingInsets != next) {
+                safeDrawingInsets = next
+                Snapshot.sendApplyNotifications()
+            }
+            insets
+        }
+        content.requestApplyInsets()
     }
 
     override fun onResume() {
