@@ -583,3 +583,31 @@ classic 已废弃，不再作为性能或体验对照基线。
   - 设置页三列：静止 272px；按住已选“全局”时“关闭 / 仅播放页”由 272px 压到 252px，“全局”向两侧扩张；“完整动效 / 跟随系统 / 仅播放页”等四字标签在按压状态下仍完整居中。
   - 设置页四列（每周目标）：按住“12 小时”时左右邻项“5 小时 / 17 小时”各压缩约 15px，文字完整无裁切；松手回弹。测试后已将临时改动的 `week_goal_minutes` 恢复为默认 700；Release 设置页复核四选项均未被改动。
 - Release 重新对齐签名覆盖 `dist/ASMusic-1.4.0-pre.4-expressive-arm64.apk`：24,538,655 B，SHA-256 `48448879b33afc9afbcc6b37e4cad883d9d00ec2f732bd9d834d1853f86e0b3e`，版本仍为 `1.4.0-pre.4-expressive`（versionCode 85）。`adb install -r` 覆盖设备并保留数据；冷启动进入发现页横向分类行与按压弹簧正常（按住已选“全部”同样触发首末项单侧扩张与邻项压缩），logcat 无 `FATAL EXCEPTION`。
+
+## 21. 横屏回竖屏界面压缩与上滑播放器起点圆角修复（2026-12-25）
+
+### 21.1 横屏后转回竖屏界面变窄
+- 真机现象（PLK110，Android 17 / API 37）：在应用内将系统旋转设为横屏（`user_rotation=1` 或 `3`）后再转回竖屏（`0`），整页内容仍保留横屏挖孔侧约 40dp（120px）的安全内边距，底部导航等内容的水平范围由正常的 `x 48..1031` 收缩为 `48..911` 或 `171..1031`。
+- 根因：`ExpressiveActivity` 在清单中自行处理 `orientation|screenSize` 配置变更，Activity 不重建；转向竖屏后 Compose 侧缓存的 `WindowInsets.safeDrawing` 没有随窗口实际 insets 刷新，横屏挖孔侧内边距残留到竖屏。
+- 修复：`ExpressiveActivity` 直接监听 `android.R.id.content` 的实时 insets（`WindowInsetsCompat.Type.systemBars() or displayCutout() or ime()`），将 `left/top/right/bottom` 放入 `safeDrawingInsets` 状态传给 `ExpressiveApp`；`expressive-ui` 新增 `ExpressiveInsets.kt`，提供 `ExpressiveSafeDrawingInsets`、`LocalExpressiveSafeDrawingInsets` 与 `@Composable Modifier.expressiveSafeDrawingPadding()`；`ExpressiveApp` 新增参数 `safeDrawingInsets: ExpressiveSafeDrawingInsets? = null` 并在根容器提供 `Local`，替换 5 处 `windowInsetsPadding(WindowInsets.safeDrawing)`（`ExpressiveApp` 2 处、`PlayerScreen` 2 处含队列面板、`LyricsOverlay` 1 处）；单测/预览中没有宿主值时回退到 Compose 默认 `WindowInsets.safeDrawing`。
+
+### 21.2 上滑底部播放器过渡动画起点左下角圆角不一致
+- 真机现象：上滑底部播放器时，过渡动画起始帧左下角为大圆角（28dp），而静止的底部播放器左下角为小圆角（12dp），两者不吻合。
+- 根因：`ExpressivePlayerSheet.kt` 的 `sheetContainerPath` 中 `bottomLeftCornerRadius = CornerRadius(topCorner)` 误把顶部 28dp 圆角用于左下角。
+- 修复：抽出 `internal fun sheetCornerRadiiPx(progress, density)`，返回 `SheetCornerRadii(topLeft, topRight, bottomRight, bottomLeft)`；底部两角统一取 12dp（与 `ExpressiveShapes.playerBarShape` 一致），随进度插值收缩到 0，`sheetContainerPath` 改用该结果绘制四角。
+- 新增单测 `ExpressivePlayerSheetShapeTest`（2 项）：起点四角半径与 `ExpressiveShapes.playerBarShape` 的 outline 完全一致；进度 0.5 时顶 14dp / 底 6dp、进度 1 时全部为 0，越界进度被 clamp。
+
+### 21.3 自动化与真机验证
+- 独立工程 `ASMusic_Expressive` 与主仓库 `ASMusic-1.3.68` 同步修复后均通过：`:expressive-ui:testDebugUnitTest`（**77 项**，0 失败）、`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:androidApp:testExpressiveDebugUnitTest`（**214 项**，0 失败）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`。
+- PLK110 真机（`user_rotation=1` 与 `3` 两个方向分别横屏后回竖屏）：底部导航水平范围恢复为 `(48, 1031)`，不再被压缩。
+- 上滑播放器拖动起始帧沿底边向上逐行取像素，左下/右下内缩曲线对称一致：`k=0` 为 31/34、`k=12` 为 9/9、`k=32` 为 0/1，符合 12dp（36px）小圆角圆弧；继续上滑可完整打开播放器，操作正常。验证结束后已恢复 `user_rotation=0` 并将应用留在前台。
+
+## 22. 1.4.0-pre.5-expressive Release 构建、真机安装与推送（2026-12-25）
+
+- 版本号：主仓库 `androidApp/build.gradle.kts` `versionCode` 85 → 86、`versionName` `1.4.0-pre.4` → `1.4.0-pre.5`（Expressive 变体最终为 `1.4.0-pre.5-expressive`）；独立工程 `ASMusic_Expressive` 同步为 `versionCode = 86`、`versionName = "1.4.0-pre.5-expressive"`，`README.md` 同步。
+- 同步与提交：将本轮修复涉及的 6 个 `expressive-ui` 文件、新增单测与 `ExpressiveActivity` 同步到主仓库 `expressive` 分支（保留仓库 flavor 目录结构 `androidApp/src/expressive/java/...`），功能与版本号提交为 `c339a65`（`fix(expressive): 修复横屏回竖屏 insets 残留压缩与上滑播放器起点左下角圆角不一致并升至 1.4.0-pre.5`）。
+- 构建与门禁：主仓库 `:expressive-ui:testDebugUnitTest`（77 项，0 失败）、`:expressive-ui:ktlintCheck`、`:expressive-ui:verifyExpressiveBoundary`、`:androidApp:testExpressiveDebugUnitTest`（214 项，0 失败）、`:androidApp:ktlintExpressiveSourceSetCheck`、`:androidApp:ktlintTestExpressiveSourceSetCheck`、`:androidApp:assembleExpressiveRelease` 全部通过（BUILD SUCCESSFUL，1m 44s），`lintVitalExpressiveRelease` 0 errors / 0 warnings。
+- 签名产物：`androidApp-expressive-release-unsigned.apk`（24,520,512 B）经 `zipalign -p 4` 对齐，使用 Android 调试证书（别名 `androiddebugkey`，证书 SHA-256 `7c81667e8bdc2adc769112a4a5728ed3ce2c6830820d417bee8d056881f4e3fa`，与 pre.4 一致）签名，产物为 `dist/ASMusic-1.4.0-pre.5-expressive-arm64.apk`（24,538,655 B，SHA-256 `8646efcaf63444de673325673885851a079a8a9cc8be7a4180aa1c7ec89fc70f`，仅 arm64-v8a，含 `libquickjs.so`、`libnode.so` 等 6 个 so）。
+- 真机安装（PLK110，序列号 `3B15AV00WL600000`，Android 17 / API 37，1080×2354，override density 480）：`adb install -r` 覆盖已装 Debug 包并保留用户数据，`dumpsys package` 确认 `versionCode=86`、`versionName=1.4.0-pre.5-expressive`；冷启动进入首页，当前播放歌曲与用户数据正常，logcat 无 `FATAL EXCEPTION`。
+- Release 复测：横屏（`user_rotation=1`）再回竖屏后底部导航水平范围恢复 `(48, 1031)`；上滑播放器拖动起始帧像素测量左下/右下底角内缩曲线对称一致（`k=0` 为 31/34、`k=12` 为 9/9、`k=32` 为 0/0），与 12dp 小圆角理论曲线（36px 半径）吻合，松手后回弹收起正常。
+- 推送：`expressive` 分支已通过本地代理推送到 `origin`（`https://github.com/lwhhz/ASMusic.git`），推送前远端位于 `20a0cfb`，与本地无分叉。
